@@ -15,6 +15,7 @@ import {
   ANTIGRAVITY_USER_AGENT,
   antigravityModels,
   gemini4Family,
+  supportsPriorityLatency,
   tierModelId,
 } from "./models.ts";
 import {
@@ -50,6 +51,13 @@ function isQuotaHttpError(error: HttpError): boolean {
     body.includes("model_capacity_exhausted") ||
     body.includes("user rate limit exceeded") ||
     body.includes("too many requests");
+}
+
+function isThoughtSignatureHttpError(error: HttpError): boolean {
+  if (error.status !== 400) return false;
+  const body = error.body.toLowerCase();
+  return body.includes("invalid_thought_signature") ||
+    body.includes("corrupted thought signature");
 }
 
 /// Finish reasons that state a policy block rather than a normal stop.
@@ -90,6 +98,7 @@ function resolveAntigravityModel(modelId: string): string {
   // 1. If explicit tier or current Antigravity wire ID is specified, pass it directly.
   if (
     lower.startsWith("gemini-4-") ||
+    lower.startsWith("gemini-pro-orchestrator") ||
     lower.startsWith("gemini-3.8-flash-") ||
     lower.startsWith("gemini-3.7-flash-") ||
     lower.startsWith("gemini-3.6-flash-") ||
@@ -149,7 +158,116 @@ function resolveAntigravityModel(modelId: string): string {
 
 /** Antigravity clients send Gemini 4 Argon requests without toolConfig. */
 function isGeminiArgonModel(model: string): boolean {
-  return gemini4Family(model) === "gemini-4-argon";
+  const lower = model.trim().toLowerCase();
+  return gemini4Family(lower) === "gemini-4-argon" || lower === "gemini-pro-orchestrator-argon";
+}
+
+const SKIP_THOUGHT_SIGNATURE = "skip_thought_signature_validator";
+
+type SignatureProvider = "gemini" | "claude" | "other";
+
+function signatureProvider(model: string): SignatureProvider {
+  const lower = model.trim().toLowerCase();
+  if (lower.startsWith("gemini")) return "gemini";
+  if (lower.includes("claude")) return "claude";
+  return "other";
+}
+
+function signatureModelFamily(model: string): string {
+  return model.trim().toLowerCase().replace(/-(?:low|medium|high|xhigh|max)$/, "");
+}
+
+function decodeBase64Bytes(value: string): Uint8Array | null {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed === SKIP_THOUGHT_SIGNATURE) return null;
+  try {
+    const normalized = trimmed.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * CloudCode wraps Claude's ASCII base64 thinking signature in base64 because the
+ * `thoughtSignature` proto field is `bytes` (e.g. `Q0FR...` -> `CAQ...`), whereas
+ * Gemini signatures decode to binary protobuf bytes (typically starting with 0x12).
+ */
+function looksLikeClaudeSignature(signature: string): boolean {
+  const bytes = decodeBase64Bytes(signature);
+  if (!bytes || bytes.length < 4) return false;
+  let text = "";
+  for (const byte of bytes) {
+    if (byte < 0x20 || byte > 0x7e) return false;
+    text += String.fromCharCode(byte);
+  }
+  return /^[A-Za-z0-9+/=_-]+$/.test(text);
+}
+
+function looksLikeGeminiSignature(signature: string): boolean {
+  const bytes = decodeBase64Bytes(signature);
+  if (!bytes || bytes.length < 4) return false;
+  return !looksLikeClaudeSignature(signature);
+}
+
+/**
+ * Resolves replayed thought signatures compatible with `targetModel`.
+ * Matches Antigravity's `shouldStripThinking`: never replays signatures across
+ * different model families or providers, and validates legacy untagged signatures
+ * by wire format so prior Claude turns do not trigger Gemini INVALID_THOUGHT_SIGNATURE.
+ */
+function resolveReplaySignatures(
+  replayVal: Record<string, unknown> | null,
+  targetModel: string,
+  stripThoughtSignatures: boolean,
+): { messageSignature: string | null; toolCallSignatures: Record<string, string> } {
+  if (stripThoughtSignatures || !replayVal) {
+    return { messageSignature: null, toolCallSignatures: {} };
+  }
+  const targetProvider = signatureProvider(targetModel);
+  if (targetProvider === "other") {
+    return { messageSignature: null, toolCallSignatures: {} };
+  }
+  const sourceModel = typeof replayVal.model === "string" && replayVal.model.trim()
+    ? replayVal.model.trim()
+    : null;
+  if (sourceModel) {
+    if (
+      signatureProvider(sourceModel) !== targetProvider ||
+      signatureModelFamily(sourceModel) !== signatureModelFamily(targetModel)
+    ) {
+      return { messageSignature: null, toolCallSignatures: {} };
+    }
+  }
+
+  const isCompatible = (sig: unknown): sig is string => {
+    if (typeof sig !== "string" || !sig.trim() || sig === SKIP_THOUGHT_SIGNATURE) {
+      return false;
+    }
+    return targetProvider === "gemini"
+      ? looksLikeGeminiSignature(sig)
+      : looksLikeClaudeSignature(sig);
+  };
+
+  const messageSignature = isCompatible(replayVal.thoughtSignature)
+    ? replayVal.thoughtSignature
+    : null;
+
+  const toolCallSignatures: Record<string, string> = {};
+  const rawCallSigs = replayVal.toolCallSignatures;
+  if (rawCallSigs && typeof rawCallSigs === "object" && !Array.isArray(rawCallSigs)) {
+    for (const [callId, sig] of Object.entries(rawCallSigs as Record<string, unknown>)) {
+      if (isCompatible(sig)) {
+        toolCallSignatures[callId] = sig;
+      }
+    }
+  }
+
+  return { messageSignature, toolCallSignatures };
 }
 
 function randomHex(length = 8): string {
@@ -179,34 +297,6 @@ export async function antigravitySessionId(cacheKey: string): Promise<string> {
   return (value & 0x7fff_ffff_ffff_ffffn).toString();
 }
 
-// Keys the CloudCode v1internal Schema proto rejects with "Cannot find field"
-const UNSUPPORTED_SCHEMA_KEYS: Record<string, true> = {
-  "$schema": true,
-  "$ref": true,
-  "$defs": true,
-  "$comment": true,
-  "examples": true,
-  "unevaluatedProperties": true,
-  "unevaluatedItems": true,
-  "patternProperties": true,
-  "propertyNames": true,
-  "exclusiveMinimum": true,
-  "exclusiveMaximum": true,
-  "multipleOf": true,
-  "dependencies": true,
-  "dependentSchemas": true,
-  "dependentRequired": true,
-  "deprecated": true,
-  "readOnly": true,
-  "writeOnly": true,
-  "x-mcp-header": true,
-  "const": true,
-  "default": true,
-  "additionalProperties": true,
-  "title": true,
-  "format": true,
-};
-
 const PROTO_TYPE_MAP: Record<string, string> = {
   string: "STRING",
   number: "NUMBER",
@@ -216,42 +306,497 @@ const PROTO_TYPE_MAP: Record<string, string> = {
   object: "OBJECT",
 };
 
-function enforceUppercaseTypes(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(enforceUppercaseTypes);
-  if (value === null || typeof value !== "object") return value;
-  const out: Record<string, unknown> = {};
-  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    if (UNSUPPORTED_SCHEMA_KEYS[key]) continue;
-    if (key === "type" && typeof child === "string") {
-      out[key] = PROTO_TYPE_MAP[child.toLowerCase()] ?? child.toUpperCase();
-    } else {
-      out[key] = enforceUppercaseTypes(child);
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function appendDescription(existing: string | undefined, note: string): string {
+  if (!existing) return note;
+  if (existing.includes(note)) return existing;
+  return `${existing} (${note})`;
+}
+
+function resolveLocalRef(
+  ref: string,
+  root: Record<string, unknown>,
+): Record<string, unknown> | null {
+  if (!ref.startsWith("#/")) return null;
+  const segments = ref.slice(2).split("/").map((s) => s.replace(/~1/g, "/").replace(/~0/g, "~"));
+  let current: unknown = root;
+  for (const segment of segments) {
+    if (!isPlainObject(current) || !Object.prototype.hasOwnProperty.call(current, segment)) {
+      return null;
+    }
+    current = current[segment];
+  }
+  return isPlainObject(current) ? current : null;
+}
+
+function isPureNullSchema(node: Record<string, unknown>): boolean {
+  if (typeof node.type === "string" && node.type.toLowerCase() === "null") return true;
+  if (
+    Array.isArray(node.type) &&
+    node.type.length > 0 &&
+    node.type.every((t) => typeof t === "string" && t.toLowerCase() === "null")
+  ) {
+    return true;
+  }
+  if (node.const === null) return true;
+  if (Array.isArray(node.enum) && node.enum.length > 0 && node.enum.every((v) => v === null)) {
+    return true;
+  }
+  return false;
+}
+
+function resolveNodeRefs(
+  value: Record<string, unknown>,
+  root: Record<string, unknown>,
+  seenRefs: Set<string>,
+): { node: Record<string, unknown>; seenRefs: Set<string>; cyclic: boolean } {
+  let node = value;
+  let nextSeen = seenRefs;
+  while (typeof node.$ref === "string") {
+    const ref = node.$ref;
+    if (nextSeen.has(ref)) {
+      return { node, seenRefs: nextSeen, cyclic: true };
+    }
+    const target = resolveLocalRef(ref, root);
+    nextSeen = new Set(nextSeen);
+    nextSeen.add(ref);
+    const { $ref: _, ...siblings } = node;
+    node = target ? { ...target, ...siblings } : siblings;
+  }
+  return { node, seenRefs: nextSeen, cyclic: false };
+}
+
+function mergeAllOf(
+  node: Record<string, unknown>,
+  root: Record<string, unknown>,
+  seenRefs: Set<string>,
+): Record<string, unknown> {
+  if (!Array.isArray(node.allOf) || node.allOf.length === 0) return node;
+  const merged: Record<string, unknown> = { ...node };
+  delete merged.allOf;
+  const mergedProps: Record<string, unknown> = isPlainObject(merged.properties)
+    ? { ...merged.properties }
+    : {};
+  let hasProps = isPlainObject(merged.properties);
+  const mergedRequired = new Set<string>(
+    Array.isArray(merged.required)
+      ? merged.required.filter((r): r is string => typeof r === "string")
+      : [],
+  );
+
+  for (const entry of node.allOf) {
+    if (!isPlainObject(entry)) continue;
+    const { node: resolvedEntry, seenRefs: branchSeen, cyclic } = resolveNodeRefs(
+      entry,
+      root,
+      seenRefs,
+    );
+    if (cyclic) continue;
+    const resolved = Array.isArray(resolvedEntry.allOf)
+      ? mergeAllOf(resolvedEntry, root, branchSeen)
+      : resolvedEntry;
+    if (isPlainObject(resolved.properties)) {
+      hasProps = true;
+      Object.assign(mergedProps, resolved.properties);
+    }
+    if (Array.isArray(resolved.required)) {
+      for (const req of resolved.required) {
+        if (typeof req === "string") mergedRequired.add(req);
+      }
+    }
+    if (merged.type === undefined && resolved.type !== undefined) {
+      merged.type = resolved.type;
+    }
+    if (merged.description === undefined && typeof resolved.description === "string") {
+      merged.description = resolved.description;
+    }
+    if (merged.items === undefined && resolved.items !== undefined) {
+      merged.items = resolved.items;
+    }
+    if (merged.enum === undefined && resolved.enum !== undefined) {
+      merged.enum = resolved.enum;
     }
   }
-  if (!out.type && out.properties) {
-    out.type = "OBJECT";
+
+  if (hasProps) merged.properties = mergedProps;
+  if (mergedRequired.size > 0) merged.required = Array.from(mergedRequired);
+  return merged;
+}
+
+function inferTypeFromValues(values: unknown[]): string | undefined {
+  if (values.length === 0) return undefined;
+  if (values.every((v) => typeof v === "string")) return "STRING";
+  if (values.every((v) => typeof v === "boolean")) return "BOOLEAN";
+  if (values.every((v) => typeof v === "number" && Number.isInteger(v))) return "INTEGER";
+  if (values.every((v) => typeof v === "number")) return "NUMBER";
+  if (values.every((v) => Array.isArray(v))) return "ARRAY";
+  if (values.every((v) => isPlainObject(v))) return "OBJECT";
+  return undefined;
+}
+
+function copyNonNegativeInt(
+  source: Record<string, unknown>,
+  target: Record<string, unknown>,
+  key: string,
+): void {
+  const val = source[key];
+  if (typeof val === "number" && Number.isInteger(val) && val >= 0) {
+    target[key] = val;
   }
+}
+
+function copyFiniteNumber(
+  source: Record<string, unknown>,
+  target: Record<string, unknown>,
+  key: string,
+): void {
+  const val = source[key];
+  if (typeof val === "number" && Number.isFinite(val)) {
+    target[key] = val;
+  }
+}
+
+/**
+ * Converts arbitrary JSON Schema (draft-07 / 2020-12 / MCP / Zod / Pydantic) into a
+ * valid `google.cloud.aiplatform.master.Schema` proto object:
+ * - Only emits fields defined on the Schema proto (allowlist, never a fragile blocklist).
+ * - Sanitizes `properties` as a `map<string, Schema>` without touching user property names
+ *   (e.g. parameters named `properties`, `type`, `format`, `title`, `default`, `const`).
+ * - Converts JSON Schema type arrays (`["string", "null"]`, `["string", "number"]`) into
+ *   scalar `type` + `nullable` or `anyOf` branches.
+ * - Restricts `enum` to `string[]` on `STRING` schemas; non-string enums (booleans/numbers)
+ *   are preserved as description hints instead of violating `TYPE_STRING` proto parsing.
+ * - Folds `oneOf` into `anyOf`, collapses null branches into `nullable: true`, resolves
+ *   local `$ref`, and flattens `allOf`.
+ */
+function sanitizeSchemaNode(
+  value: unknown,
+  root: Record<string, unknown>,
+  seenRefs: Set<string>,
+): Record<string, unknown> {
+  if (!isPlainObject(value)) {
+    return { type: "OBJECT" };
+  }
+
+  const refResolved = resolveNodeRefs(value, root, seenRefs);
+  if (refResolved.cyclic) {
+    return typeof refResolved.node.description === "string" &&
+        refResolved.node.description.length > 0
+      ? { type: "OBJECT", description: refResolved.node.description }
+      : { type: "OBJECT" };
+  }
+  let node = refResolved.node;
+  const nextSeenRefs = refResolved.seenRefs;
+
+  if (Array.isArray(node.allOf)) {
+    node = mergeAllOf(node, root, nextSeenRefs);
+  }
+
+  let description = typeof node.description === "string" && node.description.length > 0
+    ? node.description
+    : undefined;
+  let nullable = node.nullable === true;
+
+  // 1. Handle union schemas (`anyOf` / `oneOf`).
+  const rawUnion: unknown[] = [];
+  if (Array.isArray(node.anyOf)) rawUnion.push(...node.anyOf);
+  if (Array.isArray(node.oneOf)) rawUnion.push(...node.oneOf);
+  if (rawUnion.length > 0) {
+    const parentProps = isPlainObject(node.properties) ? node.properties : null;
+    const parentReq = Array.isArray(node.required)
+      ? node.required.filter((r): r is string => typeof r === "string")
+      : [];
+    const branches: Record<string, unknown>[] = [];
+    for (const entry of rawUnion) {
+      if (!isPlainObject(entry)) continue;
+      if (isPureNullSchema(entry)) {
+        nullable = true;
+        continue;
+      }
+      let branchInput = entry;
+      if (
+        parentProps &&
+        (isPlainObject(entry.properties) ||
+          entry.type === "object" ||
+          (entry.type === undefined && Array.isArray(entry.required)))
+      ) {
+        branchInput = {
+          ...entry,
+          type: entry.type ?? "object",
+          properties: {
+            ...parentProps,
+            ...(isPlainObject(entry.properties) ? entry.properties : {}),
+          },
+          ...(parentReq.length > 0 || Array.isArray(entry.required)
+            ? {
+              required: Array.from(
+                new Set([
+                  ...parentReq,
+                  ...(Array.isArray(entry.required)
+                    ? entry.required.filter((r): r is string => typeof r === "string")
+                    : []),
+                ]),
+              ),
+            }
+            : {}),
+        };
+      }
+      const sanitized = sanitizeSchemaNode(branchInput, root, nextSeenRefs);
+      if (Array.isArray(sanitized.anyOf) && !sanitized.description) {
+        if (sanitized.nullable === true) nullable = true;
+        for (const nested of sanitized.anyOf) {
+          if (isPlainObject(nested)) branches.push(nested);
+        }
+      } else {
+        branches.push(sanitized);
+      }
+    }
+    if (branches.length === 0) {
+      return {
+        type: "STRING",
+        ...(description ? { description } : {}),
+        nullable: true,
+      };
+    }
+    if (branches.length === 1) {
+      const single = { ...branches[0] };
+      if (description && !single.description) single.description = description;
+      if (nullable) single.nullable = true;
+      return single;
+    }
+    return {
+      anyOf: branches,
+      ...(description ? { description } : {}),
+      ...(nullable ? { nullable: true } : {}),
+    };
+  }
+
+  // 2. Parse `type` (scalar string or JSON Schema type array like `["string", "null"]`).
+  let resolvedType: string | undefined;
+  if (typeof node.type === "string") {
+    const lower = node.type.toLowerCase();
+    if (lower === "null") {
+      nullable = true;
+    } else if (PROTO_TYPE_MAP[lower]) {
+      resolvedType = PROTO_TYPE_MAP[lower];
+    }
+  } else if (Array.isArray(node.type)) {
+    const seen = new Set<string>();
+    const nonNull: string[] = [];
+    for (const entry of node.type) {
+      if (typeof entry !== "string") continue;
+      const lower = entry.toLowerCase();
+      if (lower === "null") {
+        nullable = true;
+        continue;
+      }
+      if (PROTO_TYPE_MAP[lower] && !seen.has(lower)) {
+        seen.add(lower);
+        nonNull.push(lower);
+      }
+    }
+    if (nonNull.length === 1) {
+      resolvedType = PROTO_TYPE_MAP[nonNull[0]];
+    } else if (nonNull.length > 1) {
+      const branches = nonNull.map((t) => {
+        const branchNode: Record<string, unknown> = { type: t };
+        if (t === "array") {
+          if (node.items !== undefined) branchNode.items = node.items;
+          if (node.prefixItems !== undefined) branchNode.prefixItems = node.prefixItems;
+          if (node.minItems !== undefined) branchNode.minItems = node.minItems;
+          if (node.maxItems !== undefined) branchNode.maxItems = node.maxItems;
+        } else if (t === "object") {
+          if (node.properties !== undefined) branchNode.properties = node.properties;
+          if (node.required !== undefined) branchNode.required = node.required;
+          if (node.minProperties !== undefined) branchNode.minProperties = node.minProperties;
+          if (node.maxProperties !== undefined) branchNode.maxProperties = node.maxProperties;
+        } else if (t === "string") {
+          if (Array.isArray(node.enum)) {
+            const strings = node.enum.filter((v): v is string => typeof v === "string");
+            if (strings.length > 0) branchNode.enum = strings;
+          }
+          if (node.minLength !== undefined) branchNode.minLength = node.minLength;
+          if (node.maxLength !== undefined) branchNode.maxLength = node.maxLength;
+          if (node.pattern !== undefined) branchNode.pattern = node.pattern;
+        } else if (t === "number" || t === "integer") {
+          if (node.minimum !== undefined) branchNode.minimum = node.minimum;
+          if (node.maximum !== undefined) branchNode.maximum = node.maximum;
+        }
+        return sanitizeSchemaNode(branchNode, root, nextSeenRefs);
+      });
+      return {
+        anyOf: branches,
+        ...(description ? { description } : {}),
+        ...(nullable ? { nullable: true } : {}),
+      };
+    }
+  }
+
+  // 3. Handle `enum` and `const` (`Schema.enum` is `repeated string` and only valid on `STRING`).
+  let stringEnum: string[] | undefined;
+  const rawEnumValues = Array.isArray(node.enum)
+    ? node.enum
+    : node.const !== undefined
+    ? [node.const]
+    : null;
+  if (rawEnumValues !== null) {
+    const nonNullValues: unknown[] = [];
+    for (const val of rawEnumValues) {
+      if (val === null) {
+        nullable = true;
+      } else if (val !== undefined) {
+        nonNullValues.push(val);
+      }
+    }
+    if (nonNullValues.length > 0) {
+      const inferred = inferTypeFromValues(nonNullValues);
+      if (!resolvedType && inferred) {
+        resolvedType = inferred;
+      }
+      if (resolvedType === "STRING") {
+        const coerced = Array.from(
+          new Set(
+            nonNullValues
+              .filter((v) => typeof v !== "object")
+              .map((v) => String(v)),
+          ),
+        );
+        if (coerced.length > 0) stringEnum = coerced;
+      } else {
+        const formatted = Array.from(
+          new Set(nonNullValues.map((v) => JSON.stringify(v))),
+        );
+        const label = formatted.length === 1
+          ? `Allowed value: ${formatted[0]}`
+          : `Allowed values: ${formatted.join(", ")}`;
+        description = appendDescription(description, label);
+      }
+    }
+  }
+
+  // 4. Infer missing `type` from structural keywords.
+  if (!resolvedType) {
+    if (isPlainObject(node.properties)) {
+      resolvedType = "OBJECT";
+    } else if (node.items !== undefined || Array.isArray(node.prefixItems)) {
+      resolvedType = "ARRAY";
+    } else if (node.minimum !== undefined || node.maximum !== undefined) {
+      resolvedType = "NUMBER";
+    } else if (
+      node.minLength !== undefined || node.maxLength !== undefined ||
+      typeof node.pattern === "string"
+    ) {
+      resolvedType = "STRING";
+    } else if (nullable) {
+      resolvedType = "STRING";
+    } else {
+      resolvedType = "OBJECT";
+    }
+  }
+
+  const out: Record<string, unknown> = { type: resolvedType };
+  if (description) out.description = description;
+  if (nullable) out.nullable = true;
+
+  // 5. Emit only Schema proto fields valid for `resolvedType`.
+  if (resolvedType === "STRING") {
+    if (stringEnum && stringEnum.length > 0) out.enum = stringEnum;
+    copyNonNegativeInt(node, out, "minLength");
+    copyNonNegativeInt(node, out, "maxLength");
+    if (typeof node.pattern === "string") out.pattern = node.pattern;
+  } else if (resolvedType === "NUMBER" || resolvedType === "INTEGER") {
+    copyFiniteNumber(node, out, "minimum");
+    copyFiniteNumber(node, out, "maximum");
+  } else if (resolvedType === "ARRAY") {
+    const rawItems = node.items !== undefined ? node.items : node.prefixItems;
+    if (Array.isArray(rawItems)) {
+      const tupleItems = rawItems
+        .filter((entry) => isPlainObject(entry))
+        .map((entry) => sanitizeSchemaNode(entry, root, nextSeenRefs));
+      if (tupleItems.length === 1) {
+        out.items = tupleItems[0];
+      } else if (tupleItems.length > 1) {
+        out.items = { anyOf: tupleItems };
+      } else {
+        out.items = { type: "OBJECT" };
+      }
+    } else if (isPlainObject(rawItems)) {
+      out.items = sanitizeSchemaNode(rawItems, root, nextSeenRefs);
+    } else {
+      out.items = { type: "STRING" };
+    }
+    copyNonNegativeInt(node, out, "minItems");
+    copyNonNegativeInt(node, out, "maxItems");
+  } else if (resolvedType === "OBJECT") {
+    if (isPlainObject(node.properties)) {
+      const cleanProps: Record<string, unknown> = {};
+      for (const [propName, propSchema] of Object.entries(node.properties)) {
+        cleanProps[propName] = sanitizeSchemaNode(propSchema, root, nextSeenRefs);
+      }
+      out.properties = cleanProps;
+      if (Array.isArray(node.required)) {
+        const cleanReq = Array.from(
+          new Set(
+            node.required.filter(
+              (r): r is string =>
+                typeof r === "string" &&
+                Object.prototype.hasOwnProperty.call(cleanProps, r),
+            ),
+          ),
+        );
+        if (cleanReq.length > 0) out.required = cleanReq;
+      }
+    }
+    copyNonNegativeInt(node, out, "minProperties");
+    copyNonNegativeInt(node, out, "maxProperties");
+  }
+
   return out;
 }
 
-function sanitizeSchema(value: unknown): unknown {
-  if (!value || typeof value !== "object") {
+export function sanitizeSchema(value: unknown): Record<string, unknown> {
+  if (!isPlainObject(value)) {
     return { type: "OBJECT", properties: {} };
   }
-  const clean = enforceUppercaseTypes(value) as Record<string, unknown>;
-  if (!clean.type) clean.type = "OBJECT";
-  return clean;
+  const clean = sanitizeSchemaNode(value, value, new Set());
+  if (clean.type === "OBJECT") return clean;
+  if (Array.isArray(clean.anyOf)) {
+    const mergedProps: Record<string, unknown> = {};
+    for (const branch of clean.anyOf) {
+      if (isPlainObject(branch) && isPlainObject(branch.properties)) {
+        Object.assign(mergedProps, branch.properties);
+      }
+    }
+    return {
+      type: "OBJECT",
+      ...(typeof clean.description === "string" ? { description: clean.description } : {}),
+      properties: mergedProps,
+    };
+  }
+  return {
+    type: "OBJECT",
+    ...(typeof clean.description === "string" ? { description: clean.description } : {}),
+    properties: {},
+  };
 }
 
 function convertToCloudCodeContents(
   instructions: string,
   messages: LlmMessage[],
+  actualModel: string,
+  stripThoughtSignatures = false,
 ): {
   contents: Array<{ role: string; parts: Array<Record<string, unknown>> }>;
   systemInstruction?: { role: string; parts: Array<{ text: string }> };
+  sentRealThoughtSignature: boolean;
 } {
   const rawContents: Array<{ role: string; parts: Array<Record<string, unknown>> }> = [];
   let systemText = instructions || "";
+  let sentRealThoughtSignature = false;
+  const targetIsGemini = signatureProvider(actualModel) === "gemini";
 
   for (const msg of messages) {
     if (msg.role === "system") {
@@ -274,11 +819,22 @@ function convertToCloudCodeContents(
       const replayVal = msg.replayState?.protocolKind === "antigravity"
         ? (msg.replayState.value as Record<string, unknown> | null)
         : null;
-      const sig = typeof replayVal?.thoughtSignature === "string"
-        ? replayVal.thoughtSignature
-        : null;
+      const { messageSignature, toolCallSignatures } = resolveReplaySignatures(
+        replayVal,
+        actualModel,
+        stripThoughtSignatures,
+      );
 
-      for (const call of msg.toolCalls) {
+      for (const [index, call] of msg.toolCalls.entries()) {
+        const perCallSig = toolCallSignatures[call.callId] ?? null;
+        const sig = perCallSig ?? (index === 0 ? messageSignature : null);
+        if (sig) {
+          sentRealThoughtSignature = true;
+        }
+        // Match Antigravity ccpa.BuildRequest: only Gemini targets require a thoughtSignature
+        // on the first functionCall part, falling back to the validator sentinel when absent.
+        const effectiveSig = sig ??
+          (targetIsGemini && index === 0 ? SKIP_THOUGHT_SIGNATURE : null);
         parts.push({
           functionCall: {
             id: call.callId,
@@ -287,7 +843,7 @@ function convertToCloudCodeContents(
               ? call.arguments
               : {},
           },
-          thoughtSignature: sig || "skip_thought_signature_validator",
+          ...(effectiveSig ? { thoughtSignature: effectiveSig } : {}),
         });
       }
 
@@ -365,6 +921,7 @@ function convertToCloudCodeContents(
     ...(systemText.trim()
       ? { systemInstruction: { role: "system", parts: [{ text: systemText.trim() }] } }
       : {}),
+    sentRealThoughtSignature,
   };
 }
 
@@ -375,13 +932,16 @@ async function streamCloudCode(
   input: ChannelInvokeInput,
   output: ChannelOutput,
   context: ProviderContext,
+  stripThoughtSignatures = false,
 ): Promise<void> {
   const actualModel = resolveAntigravityModel(
     tierModelId({ ...input.model, id: modelId }, input.request.reasoning.effort),
   );
-  const { contents, systemInstruction } = convertToCloudCodeContents(
+  const { contents, systemInstruction, sentRealThoughtSignature } = convertToCloudCodeContents(
     input.request.instructions,
     input.request.messages,
+    actualModel,
+    stripThoughtSignatures,
   );
 
   const tools = input.request.tools && input.request.tools.length > 0
@@ -402,8 +962,8 @@ async function streamCloudCode(
     }
     : undefined;
 
-  // Priority inference is verified on Gemini 4 (Neon/Hydrogen/Carbon/Argon) over cloudcode-pa.
-  const priority = input.request.latency === "fast" && gemini4Family(actualModel) !== null;
+  // Priority inference is verified on Gemini 4 and Orchestrator models over cloudcode-pa.
+  const priority = input.request.latency === "fast" && supportsPriorityLatency(actualModel);
   const sessionId = input.request.cacheKey === null
     ? null
     : await antigravitySessionId(input.request.cacheKey);
@@ -468,14 +1028,31 @@ async function streamCloudCode(
 
       if (response.status < 200 || response.status >= 300) {
         const errorBody = await readBody(response.lines);
-        lastError = new HttpError(response.status, errorBody);
+        const httpError = new HttpError(response.status, errorBody);
+        if (
+          !stripThoughtSignatures &&
+          sentRealThoughtSignature &&
+          !hasEmittedAnyChunk &&
+          isThoughtSignatureHttpError(httpError)
+        ) {
+          return await streamCloudCode(
+            accessToken,
+            projectId,
+            modelId,
+            input,
+            output,
+            context,
+            true,
+          );
+        }
+        lastError = httpError;
         if (
           response.status === 503 || response.status === 502 || response.status === 504 ||
           response.status === 404
         ) {
           continue;
         }
-        throw lastError;
+        break;
       }
 
       let textStarted = false;
@@ -485,6 +1062,8 @@ async function streamCloudCode(
       let hasText = false;
       let toolIndex = 0;
       let lastThoughtSignature: string | null = null;
+      const toolCallSignatures: Record<string, string> = {};
+      let replayStateEmitted = false;
       let blocked: { category: string; explanation: string | null } | null = null;
       let finalUsage: {
         inputTokens: number | null;
@@ -493,6 +1072,22 @@ async function streamCloudCode(
         cacheReadTokens: number | null;
         reasoningTokens: number | null;
       } | null = null;
+
+      const emitReplayState = () => {
+        if (replayStateEmitted) return;
+        const hasCallSigs = Object.keys(toolCallSignatures).length > 0;
+        if (!lastThoughtSignature && !hasCallSigs) return;
+        replayStateEmitted = true;
+        output.emit({
+          type: "replay-state",
+          protocolKind: "antigravity",
+          value: {
+            model: actualModel,
+            ...(lastThoughtSignature ? { thoughtSignature: lastThoughtSignature } : {}),
+            ...(hasCallSigs ? { toolCallSignatures: { ...toolCallSignatures } } : {}),
+          },
+        });
+      };
 
       for await (const line of response.lines) {
         if (!line.startsWith("data:")) continue;
@@ -604,6 +1199,9 @@ async function streamCloudCode(
               const callId = typeof fnCall.id === "string" && fnCall.id
                 ? fnCall.id
                 : `call_${Date.now()}_${currentIdx}`;
+              if (sig) {
+                toolCallSignatures[callId] = sig;
+              }
               output.emit({
                 type: "tool-call-start",
                 index: currentIdx,
@@ -638,14 +1236,7 @@ async function streamCloudCode(
             textStarted = false;
             output.emit({ type: "text-end" });
           }
-          if (lastThoughtSignature) {
-            output.emit({
-              type: "replay-state",
-              protocolKind: "antigravity",
-              value: { thoughtSignature: lastThoughtSignature },
-            });
-            lastThoughtSignature = null;
-          }
+          emitReplayState();
           if (finalUsage) {
             output.emit({
               type: "usage",
@@ -684,13 +1275,7 @@ async function streamCloudCode(
       if (textStarted) {
         output.emit({ type: "text-end" });
       }
-      if (lastThoughtSignature) {
-        output.emit({
-          type: "replay-state",
-          protocolKind: "antigravity",
-          value: { thoughtSignature: lastThoughtSignature },
-        });
-      }
+      emitReplayState();
       if (finalUsage) {
         output.emit({
           type: "usage",
@@ -700,7 +1285,7 @@ async function streamCloudCode(
             totalTokens: finalUsage.totalTokens,
             cacheReadTokens: finalUsage.cacheReadTokens,
             cacheWriteTokens: null,
-            reasoningTokens: null,
+            reasoningTokens: finalUsage.reasoningTokens,
           },
         });
       }

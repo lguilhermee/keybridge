@@ -1,5 +1,6 @@
 import {
   pricingForModel,
+  type AntigravityHarnessStatus,
   type CallDetail,
   type CodexHarnessStatus,
   type ClaudeCodeHarnessStatus,
@@ -116,6 +117,18 @@ let claudeCodeStatus: ClaudeCodeHarnessStatus = {
   model: null,
 };
 
+let antigravityStatus: AntigravityHarnessStatus = {
+  integration: "disabled",
+  installed: true,
+  config_path: "~/.gemini/config/config.json",
+  configured_models: models.length,
+  offered_models: Math.min(models.length, 32),
+  used_slots: Math.min(models.length * 4, 32),
+  max_models: 32,
+  selected_models: [],
+  model: null,
+};
+
 let detailed = true;
 let portSettings = { proxy_port: 0, service_port: 0 };
 let externalApiSettings: ExternalApiSettings = { enabled: false, api_key: "" };
@@ -202,6 +215,29 @@ export function installDemoApi() {
       model: enabled ? models[0]?.model_id ?? null : null,
     };
     return json(claudeCodeStatus);
+  }
+  if (path === "/harness/antigravity/status") return json(antigravityStatus);
+  if (path === "/harness/antigravity/enabled") {
+    const enabled = Boolean((body as { enabled?: unknown } | null)?.enabled);
+    antigravityStatus = {
+      ...antigravityStatus,
+      integration: enabled ? "enabled" : "disabled",
+      model: enabled ? models[0]?.model_id ?? null : null,
+    };
+    return json(antigravityStatus);
+  }
+  if (path === "/harness/antigravity/models") {
+    const selected = Array.isArray((body as { selected_models?: unknown } | null)?.selected_models)
+      ? ((body as { selected_models: unknown[] }).selected_models).filter((item): item is string => typeof item === "string")
+      : [];
+    const offered = selected.length ? Math.min(selected.length, 32) : Math.min(models.length, 32);
+    antigravityStatus = {
+      ...antigravityStatus,
+      selected_models: selected,
+      offered_models: offered,
+      used_slots: Math.min(offered * 4, 32),
+    };
+    return json(antigravityStatus);
   }
     if (path === "/settings/observability" && method === "GET") return json({ detailed });
     if (path === "/settings/observability") {

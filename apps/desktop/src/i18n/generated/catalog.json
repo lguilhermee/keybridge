@@ -132,6 +132,11 @@
       "placeholders": [],
       "refs": [
         {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 22,
+          "column": 51
+        },
+        {
           "file": "features/claude-code/ClaudeCodePage.tsx",
           "line": 17,
           "column": 51
@@ -143,13 +148,18 @@
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 37,
+          "line": 39,
           "column": 74
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 43,
+          "line": 45,
           "column": 90
+        },
+        {
+          "file": "shell/IconRail.tsx",
+          "line": 51,
+          "column": 92
         }
       ]
     },
@@ -172,22 +182,22 @@
       "refs": [
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 171,
+          "line": 173,
           "column": 21
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 186,
+          "line": 188,
           "column": 25
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 51,
+          "line": 59,
           "column": 31
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 52,
+          "line": 60,
           "column": 65
         }
       ]
@@ -719,6 +729,18 @@
         }
       ]
     },
+    "1293546eb2d41a86": {
+      "source": "Antigravity connection",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 46,
+          "column": 36
+        }
+      ]
+    },
     "13690808199d1d28": {
       "source": "TAB settings saved",
       "kind": "text",
@@ -992,7 +1014,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 588,
+          "line": 606,
           "column": 21
         }
       ]
@@ -1248,6 +1270,18 @@
         }
       ]
     },
+    "1d60442723530180": {
+      "source": "Default model in Antigravity",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 79,
+          "column": 18
+        }
+      ]
+    },
     "1daf2a32f2477c87": {
       "source": "The standard endpoint path is appended automatically for the selected protocol.",
       "kind": "text",
@@ -1449,6 +1483,11 @@
       "placeholders": [],
       "refs": [
         {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 21,
+          "column": 7
+        },
+        {
           "file": "features/claude-code/ClaudeCodePage.tsx",
           "line": 16,
           "column": 7
@@ -1460,13 +1499,18 @@
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 37,
+          "line": 39,
           "column": 57
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 43,
+          "line": 45,
           "column": 73
+        },
+        {
+          "file": "shell/IconRail.tsx",
+          "line": 51,
+          "column": 75
         }
       ]
     },
@@ -1566,7 +1610,7 @@
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 31,
+          "line": 33,
           "column": 73
         }
       ]
@@ -2659,7 +2703,7 @@
       "refs": [
         {
           "file": "shell/IconRail.tsx",
-          "line": 50,
+          "line": 58,
           "column": 51
         }
       ]
@@ -2727,6 +2771,18 @@
           "file": "features/settings/sections/UsageDataSection.tsx",
           "line": 202,
           "column": 73
+        }
+      ]
+    },
+    "4744a7cf9c7a461c": {
+      "source": "Thinking-capable models are grouped automatically into Antigravity's native thinking effort selector (Low, Medium, High, XHigh, Max).",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 93,
+          "column": 12
         }
       ]
     },
@@ -2834,6 +2890,22 @@
           "file": "features/settings/sections/NetworkSection.tsx",
           "line": 213,
           "column": 140
+        }
+      ]
+    },
+    "48c5444f98f58762": {
+      "source": "{offered} models ({used} / {max} slots)",
+      "kind": "template",
+      "placeholders": [
+        "offered",
+        "used",
+        "max"
+      ],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 39,
+          "column": 7
         }
       ]
     },
@@ -3400,7 +3472,7 @@
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 31,
+          "line": 33,
           "column": 56
         }
       ]
@@ -3693,6 +3765,18 @@
         }
       ]
     },
+    "5ee27d2a7604f741": {
+      "source": "Antigravity is using its own settings until the External API is enabled again under Settings, Network.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 53,
+          "column": 13
+        }
+      ]
+    },
     "5f5d0af52225e0b0": {
       "source": "No calls match the current filters",
       "kind": "text",
@@ -3748,6 +3832,18 @@
           "file": "features/providers/ModelEditor.tsx",
           "line": 166,
           "column": 136
+        }
+      ]
+    },
+    "60370acbc8b90893": {
+      "source": "Disconnect Antigravity",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 19,
+          "column": 28
         }
       ]
     },
@@ -4315,6 +4411,11 @@
       "placeholders": [],
       "refs": [
         {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 22,
+          "column": 36
+        },
+        {
           "file": "features/claude-code/ClaudeCodePage.tsx",
           "line": 17,
           "column": 36
@@ -4481,12 +4582,12 @@
       "refs": [
         {
           "file": "shared/store/appStore.ts",
-          "line": 278,
+          "line": 295,
           "column": 23
         },
         {
           "file": "shared/store/appStore.ts",
-          "line": 285,
+          "line": 302,
           "column": 25
         }
       ]
@@ -4522,22 +4623,22 @@
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 82,
+          "line": 84,
           "column": 54
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 85,
+          "line": 87,
           "column": 14
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 48,
+          "line": 56,
           "column": 47
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 48,
+          "line": 56,
           "column": 92
         }
       ]
@@ -4667,6 +4768,18 @@
         }
       ]
     },
+    "78a4b23f37b2cc2e": {
+      "source": "Models offered to Antigravity",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 75,
+          "column": 18
+        }
+      ]
+    },
     "79760978399e02ee": {
       "source": "Waiting for browser authorization...",
       "kind": "text",
@@ -4744,7 +4857,7 @@
       "refs": [
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 185,
+          "line": 187,
           "column": 26
         }
       ]
@@ -4799,7 +4912,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 654,
+          "line": 672,
           "column": 43
         }
       ]
@@ -4848,7 +4961,7 @@
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 61,
+          "line": 69,
           "column": 18
         }
       ]
@@ -5630,37 +5743,42 @@
       "refs": [
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 76,
+          "line": 77,
           "column": 35
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 77,
-          "column": 32
-        },
-        {
-          "file": "shell/CommandPalette.tsx",
           "line": 78,
-          "column": 36
+          "column": 32
         },
         {
           "file": "shell/CommandPalette.tsx",
           "line": 79,
-          "column": 33
+          "column": 36
         },
         {
           "file": "shell/CommandPalette.tsx",
           "line": 80,
-          "column": 32
+          "column": 33
         },
         {
           "file": "shell/CommandPalette.tsx",
           "line": 81,
-          "column": 38
+          "column": 32
         },
         {
           "file": "shell/CommandPalette.tsx",
           "line": 82,
+          "column": 38
+        },
+        {
+          "file": "shell/CommandPalette.tsx",
+          "line": 83,
+          "column": 38
+        },
+        {
+          "file": "shell/CommandPalette.tsx",
+          "line": 84,
           "column": 35
         }
       ]
@@ -5684,6 +5802,18 @@
           "file": "features/settings/sections/GeneralSection.tsx",
           "line": 163,
           "column": 16
+        }
+      ]
+    },
+    "9135da731d83d945": {
+      "source": "Antigravity configuration file",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 83,
+          "column": 18
         }
       ]
     },
@@ -5730,6 +5860,11 @@
       "kind": "text",
       "placeholders": [],
       "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 48,
+          "column": 18
+        },
         {
           "file": "features/calls/CallDetails.tsx",
           "line": 32,
@@ -5812,6 +5947,18 @@
           "file": "features/cursor/RemoteSshHelp.tsx",
           "line": 45,
           "column": 11
+        }
+      ]
+    },
+    "9357ffff9e66ae64": {
+      "source": "Antigravity is using its own settings until a model is added on the Providers page.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 54,
+          "column": 13
         }
       ]
     },
@@ -6034,17 +6181,17 @@
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 78,
+          "line": 79,
           "column": 55
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 93,
+          "line": 95,
           "column": 14
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 28,
+          "line": 30,
           "column": 34
         }
       ]
@@ -6461,7 +6608,7 @@
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 197,
+          "line": 199,
           "column": 49
         }
       ]
@@ -6726,6 +6873,18 @@
         }
       ]
     },
+    "aaecdbfeb6ad401d": {
+      "source": "Automatic mode balances models across providers within Antigravity's 32-slot limit.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 62,
+          "column": 17
+        }
+      ]
+    },
     "ab139551403ffc02": {
       "source": "Initialize the local CA first",
       "kind": "text",
@@ -6764,6 +6923,18 @@
           "file": "features/cursor/CursorPage.tsx",
           "line": 171,
           "column": 16
+        }
+      ]
+    },
+    "abd6a197285a367d": {
+      "source": "Restart Antigravity after connecting, disconnecting, or changing exposed models so its language server reloads the gateway catalog.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 91,
+          "column": 12
         }
       ]
     },
@@ -6882,6 +7053,18 @@
           "file": "features/settings/sections/CursorSection.tsx",
           "line": 327,
           "column": 29
+        }
+      ]
+    },
+    "af215d04fdc582fb": {
+      "source": "Connect Antigravity",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 19,
+          "column": 58
         }
       ]
     },
@@ -7157,12 +7340,12 @@
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 77,
+          "line": 78,
           "column": 51
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 27,
+          "line": 29,
           "column": 30
         }
       ]
@@ -7205,6 +7388,30 @@
           "file": "features/providers/ProvidersPage.tsx",
           "line": 329,
           "column": 50
+        }
+      ]
+    },
+    "b873e0f896c0a22d": {
+      "source": "Antigravity reserves 32 custom gateway slots across all models and thinking levels. Your plugins, skills, and previous gateway settings are preserved and restored when you disconnect or Keybridge stops.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 94,
+          "column": 12
+        }
+      ]
+    },
+    "b9e095dac5b7d4c4": {
+      "source": "No Antigravity config folder was found on this computer. It is created when you connect.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 87,
+          "column": 40
         }
       ]
     },
@@ -7569,6 +7776,18 @@
         }
       ]
     },
+    "c8e6e57aa5e8850f": {
+      "source": "Models to expose",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 58,
+          "column": 20
+        }
+      ]
+    },
     "c910d474dcd724bf": {
       "source": "General",
       "kind": "text",
@@ -7876,6 +8095,11 @@
       "placeholders": [],
       "refs": [
         {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 67,
+          "column": 18
+        },
+        {
           "file": "features/providers/AccountProviderDetail.tsx",
           "line": 254,
           "column": 126
@@ -7902,12 +8126,12 @@
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 100,
+          "line": 102,
           "column": 14
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 108,
+          "line": 110,
           "column": 14
         }
       ]
@@ -8068,12 +8292,12 @@
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 76,
+          "line": 77,
           "column": 54
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 26,
+          "line": 28,
           "column": 25
         }
       ]
@@ -8138,6 +8362,18 @@
         }
       ]
     },
+    "d653db67bdff6adf": {
+      "source": "Antigravity reaches Keybridge through its native gateway and the local External API, which is turned on automatically.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 92,
+          "column": 12
+        }
+      ]
+    },
     "d6b460c54c610315": {
       "source": "Anthropic extra parameters",
       "kind": "text",
@@ -8181,7 +8417,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 649,
+          "line": 667,
           "column": 43
         }
       ]
@@ -8233,7 +8469,7 @@
       "refs": [
         {
           "file": "App.tsx",
-          "line": 81,
+          "line": 83,
           "column": 21
         }
       ]
@@ -8632,6 +8868,23 @@
         }
       ]
     },
+    "e36300055637744c": {
+      "source": "{offered} of {configured} models ({used} / {max} slots)",
+      "kind": "template",
+      "placeholders": [
+        "offered",
+        "configured",
+        "used",
+        "max"
+      ],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 33,
+          "column": 7
+        }
+      ]
+    },
     "e3a015e00c72285f": {
       "source": "Multiple server addresses",
       "kind": "text",
@@ -8713,6 +8966,18 @@
           "file": "features/cursor/CursorPage.tsx",
           "line": 31,
           "column": 83
+        }
+      ]
+    },
+    "e6bf55f5d8200cbd": {
+      "source": "Selected models include all supported thinking levels, including Max.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/antigravity/AntigravityPage.tsx",
+          "line": 61,
+          "column": 17
         }
       ]
     },
@@ -9495,7 +9760,7 @@
       "refs": [
         {
           "file": "shell/IconRail.tsx",
-          "line": 48,
+          "line": 56,
           "column": 66
         }
       ]

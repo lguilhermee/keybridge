@@ -331,22 +331,34 @@ impl ProviderRegistry {
                 .find(|model| model.id == upstream_id)
                 .ok_or_else(|| Error::RunNotFound(format!("provider model {model_id}")))?;
             let candidates: Vec<Option<(String, ResourceRecord)>> = match &channel.resource_type {
-                Some(resource_type) => registry
-                    .select_resources(&provider_id, resource_type)
-                    .await?
-                    .into_iter()
-                    .filter(|record| record.state.is_ready(now_ms())
-                        && stored.snapshot_for_resource_with_context(
-                            &record.id,
-                            invocation.request.model.context_window_tokens,
-                        ).is_some())
-                    .map(|record| Some((resource_type.clone(), record)))
-                    .collect(),
+                Some(resource_type) => {
+                    let now = now_ms();
+                    let eligible: Vec<ResourceRecord> = registry
+                        .select_resources(&provider_id, resource_type)
+                        .await?
+                        .into_iter()
+                        .filter(|record| {
+                            stored
+                                .snapshot_for_resource_with_context(
+                                    &record.id,
+                                    invocation.request.model.context_window_tokens,
+                                )
+                                .is_some()
+                        })
+                        .collect();
+                    let ready: Vec<Option<(String, ResourceRecord)>> = eligible
+                        .iter()
+                        .filter(|record| record.state.is_ready(now))
+                        .cloned()
+                        .map(|record| Some((resource_type.clone(), record)))
+                        .collect();
+                    if ready.is_empty() {
+                        Err(no_ready_resource_error(&eligible, now))?;
+                    }
+                    ready
+                }
                 None => vec![None],
             };
-            if candidates.is_empty() {
-                Err(Error::Provider("no account currently offers this model and context window".into()))?;
-            }
             let total_candidates = candidates.len();
             let request = wire::llm_request(&invocation)?;
             let worker = registry.worker(&entry, &executable).await;
@@ -1657,6 +1669,69 @@ fn resources_selectable(records: &[ResourceRecord], now_ms: i64) -> bool {
     records.iter().any(|record| record.state.is_ready(now_ms))
 }
 
+/// Classifies why no account can serve a request into a non-retryable provider error with the
+/// actual cause (quota cooldown, invalid auth, or missing model/context support) instead of
+/// triggering retry/reconnect loops.
+fn no_ready_resource_error(eligible: &[ResourceRecord], now_ms: i64) -> Error {
+    if eligible.is_empty() {
+        return Error::Provider(
+            "failed_precondition: no account currently offers this model and context window".into(),
+        );
+    }
+    if let Some((retry_at_ms, message)) = eligible.iter().find_map(|record| match &record.state {
+        super::state::ResourceState::Cooling {
+            retry_at_ms,
+            message,
+        } => Some((*retry_at_ms, message.as_deref())),
+        _ => None,
+    }) {
+        let detail = message
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("all accounts for this model are currently cooling down");
+        let suffix = retry_at_ms
+            .and_then(|at| (at > now_ms).then_some(at - now_ms))
+            .map(|wait_ms| format!(" (retry in {})", format_wait_duration(wait_ms)))
+            .unwrap_or_default();
+        return Error::Provider(format!("resource_exhausted: {detail}{suffix}"));
+    }
+    if let Some(message) = eligible.iter().find_map(|record| match &record.state {
+        super::state::ResourceState::Invalid { message } => Some(message.as_deref()),
+        _ => None,
+    }) {
+        let detail = message
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("account authorization is invalid; sign in again");
+        return Error::Provider(format!("unauthenticated: {detail}"));
+    }
+    Error::Provider(
+        "failed_precondition: no account currently offers this model and context window".into(),
+    )
+}
+
+fn format_wait_duration(wait_ms: i64) -> String {
+    let total_seconds = (wait_ms.max(1) + 999) / 1000;
+    let hours = total_seconds / 3600;
+    let minutes = (total_seconds % 3600) / 60;
+    let seconds = total_seconds % 60;
+    if hours > 0 {
+        if minutes > 0 {
+            format!("{hours}h {minutes}m")
+        } else {
+            format!("{hours}h")
+        }
+    } else if minutes > 0 {
+        if seconds > 0 {
+            format!("{minutes}m {seconds}s")
+        } else {
+            format!("{minutes}m")
+        }
+    } else {
+        format!("{seconds}s")
+    }
+}
+
 fn rank_resources(mut records: Vec<ResourceRecord>, now_ms: i64) -> Vec<ResourceRecord> {
     records.sort_by_key(|record| resource_rank_key(record, now_ms));
     records
@@ -1906,5 +1981,53 @@ mod tests {
             .snapshot_for_resource_with_context("pro", Some(1_000_000))
             .is_some());
         assert!(models[0].snapshot_for_resource("missing").is_none());
+    }
+
+    #[test]
+    fn no_ready_resource_error_distinguishes_cooldown_auth_and_missing_model_and_skips_retries() {
+        let now = 1_000_000;
+        let record = |state| ResourceRecord {
+            id: "r1".into(),
+            key: "acct".into(),
+            private_data: serde_json::json!({}),
+            state,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        };
+
+        let missing = no_ready_resource_error(&[], now);
+        let Error::Provider(missing_msg) = missing else {
+            panic!("expected provider error");
+        };
+        assert!(missing_msg.starts_with("failed_precondition: "));
+        assert!(crate::run::is_rejected_request(&missing_msg));
+
+        let cooling = no_ready_resource_error(
+            &[record(crate::provider::state::ResourceState::Cooling {
+                retry_at_ms: Some(now + 45_000),
+                message: Some("Claude rate limit reached".into()),
+            })],
+            now,
+        );
+        let Error::Provider(cooling_msg) = cooling else {
+            panic!("expected provider error");
+        };
+        assert_eq!(
+            cooling_msg,
+            "resource_exhausted: Claude rate limit reached (retry in 45s)"
+        );
+        assert!(crate::run::is_rejected_request(&cooling_msg));
+
+        let invalid = no_ready_resource_error(
+            &[record(crate::provider::state::ResourceState::Invalid {
+                message: Some("sign in again".into()),
+            })],
+            now,
+        );
+        let Error::Provider(invalid_msg) = invalid else {
+            panic!("expected provider error");
+        };
+        assert_eq!(invalid_msg, "unauthenticated: sign in again");
+        assert!(crate::run::is_rejected_request(&invalid_msg));
     }
 }

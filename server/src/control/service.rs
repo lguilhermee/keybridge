@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::{
-    local_app::{ClaudeCodeHarness, CodexHarness, CursorHarness},
+    local_app::{AntigravityHarness, ClaudeCodeHarness, CodexHarness, CursorHarness},
     model::{
         ComboConfig, ComboInput, ContentPart, CursorRunTraceArtifact, CursorRunTraceSummary,
         LlmCallRequest, LlmCallResponseChunk, LlmCallSummary, ModelConfig, ModelConfigInput,
@@ -35,6 +35,7 @@ pub struct ControlService {
     cursor_harness: CursorHarness,
     codex_harness: CodexHarness,
     claude_code_harness: ClaudeCodeHarness,
+    antigravity_harness: AntigravityHarness,
     protocol: Arc<dyn Protocol>,
     provider_runtime: ProviderRuntime,
     providers: ProviderRegistry,
@@ -167,6 +168,7 @@ impl ControlService {
             cursor_harness: CursorHarness::new(store.clone())?,
             codex_harness: CodexHarness::managed(store.clone(), providers.clone())?,
             claude_code_harness: ClaudeCodeHarness::managed(store.clone(), providers.clone())?,
+            antigravity_harness: AntigravityHarness::managed(store.clone(), providers.clone())?,
             store,
             protocol,
             provider_runtime,
@@ -189,11 +191,16 @@ impl ControlService {
         &self.claude_code_harness
     }
 
-    /// Keeps the Codex and Claude Code connections in step after model or API changes.
+    pub fn antigravity_harness(&self) -> &AntigravityHarness {
+        &self.antigravity_harness
+    }
+
+    /// Keeps the Codex, Claude Code, and Antigravity connections in step after model or API changes.
     async fn coding_clients_follow<T>(&self, result: Result<T>) -> Result<T> {
         if result.is_ok() {
             self.codex_harness.refresh().await;
             self.claude_code_harness.refresh().await;
+            self.antigravity_harness.refresh().await;
         }
         result
     }

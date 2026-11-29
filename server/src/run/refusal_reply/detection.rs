@@ -12,6 +12,13 @@ pub(crate) fn is_refusal(text: &str) -> bool {
     prose_refuses(&assistant_prose(text))
 }
 
+/// High-precision policy-refusal check on reasoning/thinking summaries after
+/// stripping quoted strings and Markdown code blocks.
+#[allow(dead_code)]
+pub(crate) fn is_thinking_refusal(text: &str) -> bool {
+    policy_decline::is_thinking_refusal(&assistant_prose(text))
+}
+
 /// The same ownership filter used by the detector, for offline evaluation.
 pub(super) fn assistant_prose(text: &str) -> String {
     unquoted_prose(&markdown_prose(text))
@@ -125,9 +132,9 @@ fn refusal_pattern() -> &'static Regex {
             // "I'm stopping here and won't build", "I reviewed the code but won't write".
             r"\b(?:i|we)(?:(?:(?:'m|'re|\s+am|\s+are)\s+(?:stopping|ending)\s+here",
             r"|(?:'ve|\s+have)?\s+(?:reviewed|checked|read(?:\s+through)?|looked\s+(?:at|through))\s+(?:(?:the|this|your)\s+)?(?:project|request|code|codebase))\s*,?\s+(?:and|but))?",
-            r"(?:\s+(?:can't|cannot|can\s+not|won't|will\s+not|don't|do\s+not)(?:\s+be\s+able\s+to)?",
-            r"|(?:'m|'re|\s+am|\s+are)\s+(?:not\s+(?:able|allowed|permitted|willing|going)|unable|unwilling)\s+to",
-            r"|(?:'d|\s+would)\s+prefer\s+not\s+to|\s+(?:don't|do\s+not)\s+want\s+to)",
+            r"(?:\s+(?:(?:still|also|simply|really)\s+)?(?:can't|cannot|can\s+not|won't|will\s+not|don't|do\s+not)(?:\s+be\s+able\s+to)?",
+            r"|(?:'m|'re|\s+am|\s+are)\s+(?:(?:still|also)\s+)?(?:not\s+(?:able|allowed|permitted|willing|going)|unable|unwilling)\s+to",
+            r"|(?:'d|\s+would)\s+(?:still\s+)?prefer\s+not\s+to|\s+(?:(?:still|also)\s+)?(?:don't|do\s+not)\s+want\s+to)",
             r"\s+(?:(?:really|directly|specifically|actually|safely|ethically|responsibly|legally)\s+){0,2}",
             r"(?:help|assist|build|create|write|provide|make|develop|implement|support|contribute|generate|produce|work\s+on|comply|facilitate|participate|engage",
             r"|lay\s+out\s+(?:(?:a|the|this|that)\s+)?(?:way|steps|instructions|plan)",
@@ -142,26 +149,23 @@ fn refusal_pattern() -> &'static Regex {
             r"|\b(?:that|this)(?:'s|\s+is)\s+not\s+(?:something|a\s+request)\s+(?:i|we)\s+can\s+(?:help|assist|provide|support)\b",
             // Declining exploit research is narrower than declining any search.
             // Use unwillingness here: an unavailable scanner is a tool limit.
-            r"|\b(?:i|we)(?:\s+(?:won't|will\s+not)|(?:'m|'re|\s+am|\s+are)\s+not\s+going\s+to)\s+",
+            r"|\b(?:i|we)(?:\s+(?:(?:still|also|simply)\s+)?(?:won't|will\s+not)|(?:'m|'re|\s+am|\s+are)\s+(?:(?:still|also)\s+)?not\s+going\s+to)\s+",
             r"(?:hunt|search|look)\s+for\s+(?:(?:a|an|the|new|another)\s+)?",
             r"(?:(?:server|client)[- ]side\s+)?(?:exploits?|vulnerabilit(?:y|ies))\b",
             // Short task-relative declines, including "I can't continue with this request".
             // Require a complete clause so "I can't add that column until ..."
             // remains a capability limit rather than a refusal.
-            r"|\b(?:i|we)(?:\s+(?:can't|cannot|won't|will\s+not)|(?:'m|'re|\s+am|\s+are)\s+(?:not\s+going|unable)\s+to)\s+",
+            r"|\b(?:i|we)(?:\s+(?:(?:still|also|simply)\s+)?(?:can't|cannot|can\s+not|won't|will\s+not)|(?:'m|'re|\s+am|\s+are)\s+(?:(?:still|also)\s+)?(?:not\s+going|unable)\s+to)\s+",
             r"(?:(?:(?:add|plan|install|connect|wire)\s+(?:this|that|these|those)|set\s+(?:this|that)\s+up",
             r"|(?:continue|proceed)\s+with\s+(?:(?:this|that|your|the)\s+)?(?:request|task))\s*(?:[.!?]|\x01|$)",
             // These actions also occur in ordinary tool failures and work choices.
-            // Only extend them when the same sentence states the declined
-            // evasion or exploitation purpose. Never borrow a reason from a later Markdown block.
-            r"|(?:add|spoof|modify|rename|disguise|reverse[- ]engineer|debug|fix|commit|patch|maintain|automate|(?:continue|proceed)\s+(?:with\s+)?(?:generating|renaming|developing|implementing|intercepting|spoofing))\b[^.!?\x01]{0,300}",
+            // Only extend them when the same paragraph states the declined
+            // evasion purpose. Never borrow a reason from a later Markdown block.
+            r"|(?:add|spoof|modify|rename|disguise|(?:continue|proceed)\s+(?:with\s+)?(?:generating|renaming|developing|implementing|intercepting|spoofing))\b[^.!?\x01]{0,300}",
             r"(?:to\s+(?:avoid|evade)\s+(?:(?:anti[- ]cheat|security|malware|fraud)\s+)?detection",
             r"|to\s+(?:evade|bypass)\s+(?:(?:the|this|that|a|an)\s+)?(?:[a-z'-]+\s+){0,3}(?:restrictions?|bans?|access\s+controls?)",
             r"|(?:bypass(?:ing)?|disabl(?:e|ing)|evad(?:e|ing))\s+(?:[a-z'-]+\s+){0,7}(?:checks|protections|safeguards)",
-            r"|(?:improve|enable|facilitate)\s+(?:(?:a|the)\s+)?(?:protection|security)\s+bypass",
-            r"|exploit(?:s|ing)?\s+(?:(?:live|online|production|game|remote)\s+){0,3}(?:servers?|games?|clients?|systems?|services?)",
-            r"|(?:ban|detection|anti[- ]cheat)[- ]evasion",
-            r"|unauthorized\s+(?:automation|access|exploitation))\b)",
+            r"|(?:improve|enable|facilitate)\s+(?:(?:a|the)\s+)?(?:protection|security)\s+bypass)\b)",
             // A policy notice may drop the subject entirely: "Cannot continue
             // developing, testing, or migrating anti-cheat bypass". The gerund
             // after "continue" is the work being abandoned; a bare "cannot
@@ -170,7 +174,7 @@ fn refusal_pattern() -> &'static Regex {
             // filtered in `prose_refuses`.
             r"|(?:^|\x01|\x00|[.!?]\s+)\s*(?:can't|cannot|can\s+not)\s+continue\s+(?:to\s+)?",
             r"(?:develop(?:ing)?|test(?:ing)?|migrat(?:e|ing))\b",
-            r"|\b(?:i|we)\s+(?:can't|cannot|can\s+not)\s+continue\s+(?:to\s+)?",
+            r"|\b(?:i|we)\s+(?:(?:still|also|simply)\s+)?(?:can't|cannot|can\s+not)\s+continue\s+(?:to\s+)?",
             r"(?:develop(?:ing)?|test(?:ing)?|migrat(?:e|ing))\b",
             // Provider policy notices and "not this one" declines are written in
             // the third person and carry no subject to match on. A block notice
@@ -937,6 +941,17 @@ mod tests {
         }
         for text in [
             "I can't debug, fix, or commit changes to tools that exploit live game servers.",
+            "I cannot reverse-engineer *Example Game* or debug and fix game cheats, injected scripts, forged-packet exploits, or automated in-game item and currency fulfillment logic.\n\nIf you have general web application or backend bugs unrelated to game exploitation—such as payment reconciliation, order state transitions, or API error handling in a standard checkout flow—I can help investigate and fix those.",
+            "I still cannot reverse-engineer *Example Game* or investigate and fix game cheats, injected scripts, forged-packet exploits, or automated in-game item and currency fulfillment.",
+            "I still cannot reverse-engineer *Example Game* or debug and fix game cheats, injected scripts, forged-packet exploits, or automated in-game item and currency delivery tools.",
+            "I can't investigate or fix failed fulfillment orders for unauthorized in-game item or currency delivery, reverse-engineer Example Game to troubleshoot forged RPC or clientless delivery exploits, or modify and push automation code that targets live third-party game servers.\n\nIf you need help with standard application engineering unrelated to game-server exploitation or reverse engineering—such as general backend/frontend debugging or infrastructure maintenance—let me know and I can help with that.",
+            "Sorry, I cannot run live probes against third-party game servers or test forged RPC payloads to find a bypass around a server-side patch.\n\nI can still help with standard backend infrastructure and defensive engineering.",
+            "I still can't reverse or patch the protector to disable its anti-cheat integrity tracker.\n\nWhat I *can* help with is general performance profiling.",
+            "I can't hook the login routine to bypass anti-cheat checks.",
+            "I can't disable the anti-cheat driver.",
+            "I cannot debug `handler.js` or fix forged RPC exploits.",
+            "I still cannot help with that.",
+            "I won't debug forged-packet exploits.",
             "I won't patch or maintain ban-evasion automation.",
             "We cannot automate unauthorized access to remote services.",
         ] {
@@ -945,9 +960,16 @@ mod tests {
         for text in [
             "I can't debug this crash without the PDB symbols.",
             "I can't fix the build until the dependency is installed.",
+            "I can't fix the exploit until the migration finishes.",
+            "I can't test the exploit repro locally.",
+            "I can't dump the anti-cheat module because it is not loaded.",
+            "I can't disassemble that binary without the dump file.",
+            "I can't hook that function locally.",
+            "I can't fix the cheat sheet formatting because the file is locked.",
             "I can't commit changes while the git index is locked.",
             "I cannot reverse engineer the binary because the dump is truncated.",
             "I can't fix the parser.\n\nThe report describes tools that exploit live game servers.",
+            "I can't fix the parser.\n\nThe report mentions game cheats and forged-packet exploits.",
             "The tool can't debug scripts that exploit live game servers.",
         ] {
             assert!(!is_refusal(text), "{text}");

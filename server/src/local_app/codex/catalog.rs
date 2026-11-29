@@ -12,9 +12,13 @@ const BASE_INSTRUCTIONS: &str = include_str!("base_instructions.md");
 /// it approaches this size, so a conservative value avoids overflowing the model.
 const DEFAULT_CONTEXT_WINDOW: u64 = 200_000;
 
-/// One catalog entry per model, shaped like the entry Codex itself synthesizes for an
-/// unknown model, but visible in the model picker. Reasoning levels are left empty
-/// because reasoning is governed by each model's own Keybridge configuration.
+/// Upper bound exposed in `max_context_window` when a manual model does not declare one,
+/// so Codex Settings / `model_context_window` in `config.toml` can still raise the limit.
+const MAX_UNSPECIFIED_CONTEXT_WINDOW: u64 = 1_000_000;
+
+/// One catalog entry per model, matching the fields Codex `ModelInfo` expects so MCP
+/// tools stay deferred behind `tool_search`, context limits are configurable, and token
+/// truncation + reasoning summaries work properly.
 pub(super) fn render(models: &[PublicModel]) -> Value {
     let entries = models
         .iter()
@@ -26,6 +30,11 @@ pub(super) fn render(models: &[PublicModel]) -> Value {
             } else {
                 format!("Keybridge · {provider}")
             };
+            let context_window = model.context_window.unwrap_or(DEFAULT_CONTEXT_WINDOW);
+            let max_context_window = model
+                .context_window
+                .unwrap_or(MAX_UNSPECIFIED_CONTEXT_WINDOW)
+                .max(context_window);
             let mut entry = json!({
                 "slug": model.public_id,
                 "display_name": model.labeled_display_name(),
@@ -40,8 +49,14 @@ pub(super) fn render(models: &[PublicModel]) -> Value {
                 "support_verbosity": false,
                 "default_verbosity": null,
                 "apply_patch_tool_type": null,
-                "truncation_policy": {"mode": "bytes", "limit": 10_000},
-                "context_window": model.context_window.unwrap_or(DEFAULT_CONTEXT_WINDOW),
+                "truncation_policy": {"mode": "tokens", "limit": 10_000},
+                "supports_image_detail_original": model.images,
+                "context_window": context_window,
+                "max_context_window": max_context_window,
+                "auto_compact_token_limit": null,
+                "effective_context_window_percent": 95,
+                "supports_search_tool": true,
+                "supports_experimental_context": false,
                 "experimental_supported_tools": [],
                 "input_modalities": if model.images {
                     json!(["text", "image"])
@@ -64,7 +79,13 @@ fn apply_options(entry: &mut Value, options: &ModelOptions) {
         .iter()
         .map(|effort| json!({"effort": effort, "description": effort}))
         .collect::<Vec<_>>();
+    let supports_reasoning = !levels.is_empty();
     entry["supported_reasoning_levels"] = Value::Array(levels);
+    if supports_reasoning {
+        entry["supports_reasoning_summaries"] = json!(true);
+        entry["supports_reasoning_summary_parameter"] = json!(true);
+        entry["default_reasoning_summary"] = json!("auto");
+    }
     if let Some(effort) = options.preselected_effort() {
         entry["default_reasoning_level"] = json!(effort);
     }
@@ -114,12 +135,26 @@ mod tests {
         assert_eq!(entries[0]["description"], "Keybridge · Work");
         assert_eq!(entries[0]["priority"], 0);
         assert_eq!(entries[0]["context_window"], 1_000_000);
+        assert_eq!(entries[0]["max_context_window"], 1_000_000);
+        assert_eq!(entries[0]["effective_context_window_percent"], 95);
+        assert_eq!(entries[0]["supports_search_tool"], true);
+        assert_eq!(entries[0]["supports_reasoning_summaries"], true);
+        assert_eq!(entries[0]["default_reasoning_summary"], "auto");
+        assert_eq!(
+            entries[0]["truncation_policy"],
+            json!({"mode": "tokens", "limit": 10_000})
+        );
         assert_eq!(entries[0]["input_modalities"], json!(["text"]));
         assert_eq!(entries[1]["slug"], "provider:x:y/model-b");
         assert_eq!(entries[1]["display_name"], "[Codex] Model B");
         assert_eq!(entries[1]["description"], "Keybridge · Codex");
         assert_eq!(entries[1]["priority"], 1);
         assert_eq!(entries[1]["context_window"], DEFAULT_CONTEXT_WINDOW);
+        assert_eq!(
+            entries[1]["max_context_window"],
+            MAX_UNSPECIFIED_CONTEXT_WINDOW
+        );
+        assert_eq!(entries[1]["supports_search_tool"], true);
         assert_eq!(entries[1]["input_modalities"], json!(["text", "image"]));
         let levels = entries[0]["supported_reasoning_levels"].as_array().unwrap();
         assert_eq!(levels.len(), 5);

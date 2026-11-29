@@ -3,6 +3,7 @@ import type { IconifyIcon } from "@iconify/react/offline";
 import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
+import antigravityIconUrl from "../shared/assets/icons/antigravity.svg";
 import cursorIconUrl from "../shared/assets/icons/cursor.svg";
 import { configuredProviderModels } from "../shared/api";
 import { useAppStore } from "../shared/store/appStore";
@@ -79,6 +80,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     { id: "page-cursor", group: t("Pages"), label: "Cursor", icon: cursorIconUrl, run: go("/cursor") },
     { id: "page-codex", group: t("Pages"), label: "Codex", icon: openAiIcon, run: go("/codex") },
     { id: "page-claude-code", group: t("Pages"), label: "Claude Code", icon: claudeIcon, run: go("/claude-code") },
+    { id: "page-antigravity", group: t("Pages"), label: "Antigravity", icon: antigravityIconUrl, run: go("/antigravity") },
     { id: "page-settings", group: t("Pages"), label: t("Settings"), icon: settingsIcon, run: go("/settings") },
     ...settingsSectionIds.map((section) => ({
       id: `section-${section}`,

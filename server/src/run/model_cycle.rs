@@ -367,7 +367,9 @@ pub async fn consume_model_cycle(
     if matches!(
         finish_reason,
         FinishReason::Stop | FinishReason::ToolUse | FinishReason::Length
-    ) && hold.is_refusing(&text)
+    ) && (hold.is_refusing(&text)
+        || hold.is_refusing_thinking(&reasoning)
+        || hold.is_refusing_tool_calls(&calls))
     {
         return Err(failure(
             RunFailure::Refusal("declined the request in its reply".into()),

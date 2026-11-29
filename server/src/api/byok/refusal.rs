@@ -1,7 +1,7 @@
 //! Holds a configured primary's response and retries a refusal once.
 mod native;
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use async_stream::try_stream;
 use axum::{
@@ -119,7 +119,8 @@ pub(super) fn stream(
         let mut primary = protocol.stream(invocation.clone(), cancellation.clone());
         let mut held = Vec::new();
         let mut text = String::new();
-        let mut tools = false;
+        let mut thinking = String::new();
+        let mut tools: BTreeMap<usize, (String, String)> = BTreeMap::new();
         let mut refused = false;
         loop {
             let event = tokio::select! {
@@ -131,13 +132,29 @@ pub(super) fn stream(
             match &event {
                 ModelEvent::TextDelta(delta) => text.push_str(delta),
                 ModelEvent::TextEnd => text.push_str("\n\n"),
-                ModelEvent::ToolCallStart { .. } => tools = true,
+                ModelEvent::ThinkingDelta(delta) => thinking.push_str(delta),
+                ModelEvent::ThinkingEnd => thinking.push_str("\n\n"),
+                ModelEvent::ToolCallStart { index, name, .. } => {
+                    tools.insert(*index, (name.clone(), String::new()));
+                }
+                ModelEvent::ToolCallArgumentsDelta { index, delta } => {
+                    if let Some((_, args)) = tools.get_mut(index) {
+                        args.push_str(delta);
+                    }
+                }
                 ModelEvent::Done(FinishReason::Refusal(_)) => refused = true,
                 _ => {},
             }
             held.push(event);
         }
-        if refused || (!tools && crate::run::is_refusal(&text)) {
+        let tool_refused = tools
+            .values()
+            .any(|(name, args)| crate::run::tool_call_refuses(name, args));
+        if refused
+            || tool_refused
+            || crate::run::is_refusal(&text)
+            || crate::run::is_thinking_refusal(&thinking)
+        {
             invocation.call_id = format!("external-api:{}", uuid::Uuid::new_v4());
             invocation.provider_call_index += 1;
             invocation.request.model = ModelSpec::new(&fallback);

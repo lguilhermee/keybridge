@@ -4,6 +4,7 @@ use std::{
 };
 
 use axum::{
+    http::StatusCode,
     response::{
         sse::{Event, KeepAlive, Sse},
         IntoResponse, Response,
@@ -20,7 +21,14 @@ use crate::{
     Error, Result,
 };
 
-use super::protocol::{ApiProtocol, NamespacedTools};
+use super::protocol::{ApiProtocol, ResponsesToolMap};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResponsesToolKind {
+    Function,
+    ToolSearch,
+    Custom,
+}
 
 #[derive(Default)]
 struct ToolOutput {
@@ -36,31 +44,83 @@ struct Output {
     tools: BTreeMap<usize, ToolOutput>,
     usage: Option<Usage>,
     finish: Option<FinishReason>,
-    namespaced_tools: NamespacedTools,
+    responses_tools: ResponsesToolMap,
 }
 
 impl Output {
-    fn new(namespaced_tools: NamespacedTools) -> Self {
+    fn new(responses_tools: ResponsesToolMap) -> Self {
         Self {
-            namespaced_tools,
+            responses_tools,
             ..Self::default()
         }
     }
 
-    /// The Responses `function_call` item for one tool call, with a flat tool name
-    /// split back into the namespace the caller declared it under.
-    fn function_call(&self, index: usize, status: &str) -> Value {
+    fn tool_kind(&self, index: usize) -> ResponsesToolKind {
+        let name = self
+            .tools
+            .get(&index)
+            .map(|tool| tool.name.as_str())
+            .unwrap_or_default();
+        if self.responses_tools.tool_search_enabled && name == "tool_search" {
+            ResponsesToolKind::ToolSearch
+        } else if self.responses_tools.custom_tools.contains(name) {
+            ResponsesToolKind::Custom
+        } else {
+            ResponsesToolKind::Function
+        }
+    }
+
+    /// The Responses output item for one tool call (`function_call`, `tool_search_call`,
+    /// or `custom_tool_call`), restoring any declared namespace.
+    fn tool_item(&self, index: usize, status: &str) -> Value {
         let tool = self.tools.get(&index);
         let call_id = tool.map(|tool| tool.id.as_str()).unwrap_or_default();
         let name = tool.map(|tool| tool.name.as_str()).unwrap_or("tool");
         let arguments = tool.map(|tool| tool.arguments.as_str()).unwrap_or_default();
-        let mut item = json!({"type":"function_call","id":format!("fc_{call_id}"),
-            "call_id":call_id,"name":name,"arguments":arguments,"status":status});
-        if let Some((namespace, name)) = self.namespaced_tools.get(name) {
-            item["namespace"] = json!(namespace);
-            item["name"] = json!(name);
+        match self.tool_kind(index) {
+            ResponsesToolKind::ToolSearch => {
+                let args = serde_json::from_str::<Value>(arguments)
+                    .ok()
+                    .filter(Value::is_object)
+                    .unwrap_or_else(|| json!({}));
+                json!({
+                    "type": "tool_search_call",
+                    "id": format!("ts_{call_id}"),
+                    "call_id": call_id,
+                    "execution": "client",
+                    "arguments": args,
+                    "status": status,
+                })
+            }
+            ResponsesToolKind::Custom => {
+                let input = serde_json::from_str::<Value>(arguments)
+                    .ok()
+                    .and_then(|value| {
+                        value
+                            .get("input")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_else(|| arguments.to_owned());
+                json!({
+                    "type": "custom_tool_call",
+                    "id": format!("ctc_{call_id}"),
+                    "call_id": call_id,
+                    "name": name,
+                    "input": input,
+                    "status": status,
+                })
+            }
+            ResponsesToolKind::Function => {
+                let mut item = json!({"type":"function_call","id":format!("fc_{call_id}"),
+                    "call_id":call_id,"name":name,"arguments":arguments,"status":status});
+                if let Some((namespace, name)) = self.responses_tools.namespaced.get(name) {
+                    item["namespace"] = json!(namespace);
+                    item["name"] = json!(name);
+                }
+                item
+            }
         }
-        item
     }
 
     fn update(&mut self, event: &ModelEvent) {
@@ -105,12 +165,21 @@ impl Output {
                 let mut message = json!({
                     "role": "assistant",
                     "content": self.text,
-                    "tool_calls": self.tools.values().map(|tool| json!({
-                        "id": tool.id,
-                        "type": "function",
-                        "function": {"name": tool.name, "arguments": tool.arguments}
-                    })).collect::<Vec<_>>()
                 });
+                if !self.tools.is_empty() {
+                    message["tool_calls"] = Value::Array(
+                        self.tools
+                            .values()
+                            .map(|tool| {
+                                json!({
+                                    "id": tool.id,
+                                    "type": "function",
+                                    "function": {"name": tool.name, "arguments": tool.arguments}
+                                })
+                            })
+                            .collect(),
+                    );
+                }
                 if !self.thinking.is_empty() {
                     message["reasoning_content"] = json!(self.thinking);
                 }
@@ -135,7 +204,7 @@ impl Output {
                 items.extend(
                     self.tools
                         .keys()
-                        .map(|index| self.function_call(*index, "completed")),
+                        .map(|index| self.tool_item(*index, "completed")),
                 );
                 json!({"id":id,"object":"response","created_at":0,"status":"completed","model":model,
                     "output":items,"output_text":self.text,
@@ -217,9 +286,9 @@ pub(super) async fn complete(
     mut stream: ProtocolStream,
     id: &str,
     model: &str,
-    namespaced_tools: NamespacedTools,
+    responses_tools: ResponsesToolMap,
 ) -> Result<Json<Value>> {
-    let mut output = Output::new(namespaced_tools);
+    let mut output = Output::new(responses_tools);
     while let Some(event) = stream.next().await {
         output.update(&event?);
     }
@@ -229,6 +298,62 @@ pub(super) async fn complete(
         ));
     }
     Ok(Json(output.json(protocol, id, model)))
+}
+
+pub(super) fn response_error_classification(
+    error: &Error,
+) -> (StatusCode, &'static str, &'static str) {
+    match error {
+        Error::Protocol(_) | Error::Refusal(_) => (
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            "invalid_request",
+        ),
+        Error::Provider(message) => {
+            let head = message
+                .split_once(": ")
+                .map_or(message.as_str(), |(h, _)| h);
+            let lower = message.to_lowercase();
+            if head
+                .split_whitespace()
+                .any(|t| matches!(t, "429" | "resource_exhausted"))
+            {
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "rate_limit_error",
+                    "rate_limit_exceeded",
+                )
+            } else if head
+                .split_whitespace()
+                .any(|t| matches!(t, "401" | "unauthenticated"))
+            {
+                (
+                    StatusCode::UNAUTHORIZED,
+                    "authentication_error",
+                    "unauthorized",
+                )
+            } else if lower.contains("exceeds the maximum number of tokens")
+                || lower.contains("prompt is too long")
+                || lower.contains("context_length_exceeded")
+                || lower.contains("context window")
+            {
+                (
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request_error",
+                    "context_window_exceeded",
+                )
+            } else if crate::run::is_rejected_request(message) {
+                (
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request_error",
+                    "invalid_request",
+                )
+            } else {
+                (StatusCode::BAD_GATEWAY, "server_error", "server_error")
+            }
+        }
+        _ => (StatusCode::BAD_GATEWAY, "server_error", "server_error"),
+    }
 }
 
 struct CancelOnDrop(CancellationToken);
@@ -297,15 +422,16 @@ impl StreamState {
 
 pub(super) fn streamed(
     protocol: ApiProtocol,
-    mut stream: ProtocolStream,
+    initial_items: Vec<Result<ModelEvent>>,
+    stream: ProtocolStream,
     cancellation: CancellationToken,
     id: String,
     model: String,
-    namespaced_tools: NamespacedTools,
+    responses_tools: ResponsesToolMap,
 ) -> Response {
     let events = async_stream::stream! {
         let _cancel = CancelOnDrop(cancellation);
-        let mut output = Output::new(namespaced_tools);
+        let mut output = Output::new(responses_tools);
         if matches!(protocol, ApiProtocol::Chat) {
             yield Ok::<Event, Infallible>(Event::default().data(chat_chunk(&id, &model, json!({"role":"assistant"}), Value::Null).to_string()));
         } else if matches!(protocol, ApiProtocol::Responses) {
@@ -315,7 +441,8 @@ pub(super) fn streamed(
             yield Ok(Event::default().event("message_start").data(json!({"type":"message_start","message":{"id":id,"type":"message","role":"assistant","model":model,"content":[],"usage":{"input_tokens":0,"output_tokens":0}}}).to_string()));
         }
         let mut state = StreamState::default();
-        while let Some(result) = stream.next().await {
+        let mut combined = futures_util::stream::iter(initial_items).chain(stream);
+        while let Some(result) = combined.next().await {
             match result {
                 Ok(event) => {
                     if matches!(event, ModelEvent::ThinkingDelta(_)) && state.thinking_index.is_none() && !matches!(protocol, ApiProtocol::Chat) {
@@ -351,7 +478,12 @@ pub(super) fn streamed(
                     }
                     output.update(&event);
                     for (name, value) in stream_events(protocol, &event, &id, &model, &output, &mut state) {
-                        yield Ok(Event::default().event(name).data(value.to_string()));
+                        let sse_event = if matches!(protocol, ApiProtocol::Chat) {
+                            Event::default().data(value.to_string())
+                        } else {
+                            Event::default().event(name).data(value.to_string())
+                        };
+                        yield Ok(sse_event);
                     }
                     if matches!(event, ModelEvent::TextEnd | ModelEvent::Done(_)) && state.text_index.is_some() {
                         state.text_closed = true;
@@ -362,8 +494,9 @@ pub(super) fn streamed(
                 }
                 Err(error) => {
                     if matches!(protocol, ApiProtocol::Responses) {
+                        let (_, _, code) = response_error_classification(&error);
                         // The Responses stream reports a failed turn as a terminal `response.failed`.
-                        yield Ok(Event::default().event("response.failed").data(json!({"type":"response.failed","response":{"id":id,"object":"response","status":"failed","model":model,"error":{"code":"server_error","message":error.to_string()}}}).to_string()));
+                        yield Ok(Event::default().event("response.failed").data(json!({"type":"response.failed","response":{"id":id,"object":"response","status":"failed","model":model,"error":{"code":code,"message":error.to_string()}}}).to_string()));
                         return;
                     }
                     yield Ok(Event::default().event("error").data(json!({"error":{"message":error.to_string(),"type":"upstream_error"}}).to_string()));
@@ -538,10 +671,13 @@ fn stream_events(
                 let output_index = state.tool_index(*index);
                 vec![(
                     "response.output_item.added",
-                    json!({"type":"response.output_item.added","output_index":output_index,"item":output.function_call(*index, "in_progress")}),
+                    json!({"type":"response.output_item.added","output_index":output_index,"item":output.tool_item(*index, "in_progress")}),
                 )]
             }
             ModelEvent::ToolCallArgumentsDelta { index, delta } => {
+                if output.tool_kind(*index) != ResponsesToolKind::Function {
+                    return Vec::new();
+                }
                 let output_index = state.tool_index(*index);
                 vec![(
                     "response.function_call_arguments.delta",
@@ -550,17 +686,24 @@ fn stream_events(
             }
             ModelEvent::ToolCallEnd { index } => {
                 let output_index = state.tool_index(*index);
-                let item = output.function_call(*index, "completed");
-                vec![
-                    (
-                        "response.function_call_arguments.done",
-                        json!({"type":"response.function_call_arguments.done","output_index":output_index,"arguments":item["arguments"]}),
-                    ),
-                    (
+                let item = output.tool_item(*index, "completed");
+                if output.tool_kind(*index) == ResponsesToolKind::Function {
+                    vec![
+                        (
+                            "response.function_call_arguments.done",
+                            json!({"type":"response.function_call_arguments.done","output_index":output_index,"arguments":item["arguments"]}),
+                        ),
+                        (
+                            "response.output_item.done",
+                            json!({"type":"response.output_item.done","output_index":output_index,"item":item}),
+                        ),
+                    ]
+                } else {
+                    vec![(
                         "response.output_item.done",
                         json!({"type":"response.output_item.done","output_index":output_index,"item":item}),
-                    ),
-                ]
+                    )]
+                }
             }
             ModelEvent::Done(_) => vec![(
                 "response.completed",
@@ -684,7 +827,7 @@ mod tests {
 
     #[test]
     fn multiple_thinking_blocks_open_distinct_indices() {
-        let output = Output::new(NamespacedTools::default());
+        let output = Output::new(ResponsesToolMap::default());
         let mut messages_state = StreamState::default();
         let events = [
             ModelEvent::ThinkingStart,

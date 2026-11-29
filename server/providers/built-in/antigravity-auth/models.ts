@@ -17,16 +17,18 @@ export const ANTIGRAVITY_ENDPOINTS = [
 ];
 
 const FETCH_AVAILABLE_MODELS_PATH = "/v1internal:fetchAvailableModels";
-// Google gates newer models by this client version: Antigravity 2.34.0 exposes
-// Gemini 4 Neon/Hydrogen/Carbon/Argon (with xhigh), Claude 5.5 (1M), and groupedModels.
+// Google gates newer models by this client version: Antigravity 2.36.0 exposes
+// Gemini 4 Neon/Hydrogen/Carbon/Argon, Orchestrator (Neon/Carbon/Argon),
+// Claude 5.5 (1M), and groupedModels.
 export const ANTIGRAVITY_USER_AGENT =
-  "antigravity/hub/2.34.0 (aidev_client; os_type=darwin; arch=arm64; cl=1012564305)";
+  "antigravity/hub/2.36.0 (aidev_client; os_type=darwin; arch=arm64; cl=1031268331)";
 
 export const ANTIGRAVITY_CLIENT_HEADERS: Record<string, string> = {};
 
 const ANTIGRAVITY_DENYLIST = new Set([
   "chat_20706",
   "chat_23310",
+  "gemini-flash-worker-agy",
   "tab_flash_lite_preview",
   "tab_jump_flash_lite_preview",
 ]);
@@ -46,6 +48,18 @@ const GEMINI_4 = /^(gemini-4-(?:neon|hydrogen|carbon|argon))(?:-(?:low|medium|hi
 /** Returns the Gemini 4 family (`gemini-4-neon` / `hydrogen` / `carbon` / `argon`) of an ID. */
 export function gemini4Family(id: string): string | null {
   return GEMINI_4.exec(id.trim().toLowerCase())?.[1] ?? null;
+}
+
+/** Antigravity 2.36 Orchestrator models route over Gemini 4 and accept priority latency. */
+const GEMINI_ORCHESTRATOR = /^gemini-pro-orchestrator(?:-(?:neon|argon))?$/;
+
+export function isGeminiOrchestratorModel(id: string): boolean {
+  return GEMINI_ORCHESTRATOR.test(id.trim().toLowerCase());
+}
+
+/** Models verified to accept `SERVICE_TIER_PRIORITY` on CloudCode. */
+export function supportsPriorityLatency(id: string): boolean {
+  return gemini4Family(id) !== null || isGeminiOrchestratorModel(id);
 }
 
 /**
@@ -273,6 +287,35 @@ const STATIC_ANTIGRAVITY_CATALOG: ModelDefinition[] = [
     displayName: "Gemini 4 Argon (High)",
     capabilities: { images: true },
     maxOutputTokens: 65536,
+  },
+
+  // Gemini 4 Orchestrator Series (Antigravity 2.36+)
+  {
+    id: "gemini-pro-orchestrator-neon",
+    displayName: "Orchestrator (Neon)",
+    description:
+      "Neon that may offload routine steps to Hydrogen. Same Neon-level quality, fewer tokens used.",
+    capabilities: { images: true },
+    maxOutputTokens: 262144,
+    options: { fast: true },
+  },
+  {
+    id: "gemini-pro-orchestrator",
+    displayName: "Orchestrator (Carbon)",
+    description:
+      "Carbon that may offload routine steps to Hydrogen. Same Carbon-level quality, fewer tokens used.",
+    capabilities: { images: true },
+    maxOutputTokens: 262144,
+    options: { fast: true },
+  },
+  {
+    id: "gemini-pro-orchestrator-argon",
+    displayName: "Orchestrator (Argon)",
+    description:
+      "Argon that may offload routine steps to Hydrogen. Same Argon-level quality, fewer tokens used.",
+    capabilities: { images: true },
+    maxOutputTokens: 65536,
+    options: { fast: true },
   },
 
   // Gemini 3.8 Series
@@ -633,6 +676,7 @@ export function parseAntigravityModels(payload: unknown): ModelDefinition[] {
       },
       maxOutputTokens,
       ...(contextWindow !== undefined ? { contextWindow } : {}),
+      ...(isGeminiOrchestratorModel(id) ? { options: { fast: true } } : {}),
     });
   }
 

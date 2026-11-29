@@ -16,7 +16,10 @@ use axum::{
 };
 use cursor_server::{
     api::byok,
-    model::{ModelConfigInput, ModelType, RefusalFallback, OPENAI_RESPONSES_ENDPOINT},
+    model::{
+        ModelConfigInput, ModelType, RefusalFallback, OPENAI_CHAT_ENDPOINT,
+        OPENAI_RESPONSES_ENDPOINT,
+    },
     network::NetworkClients,
     protocol::ProtocolRouter,
     provider::{ProviderRegistry, ProviderRuntime},
@@ -507,4 +510,190 @@ fn upstream_reply(path: &str, body: &Value, case: ReplyCase) -> axum::response::
         Body::from_stream(futures_util::stream::iter(chunks)),
     )
         .into_response()
+}
+
+#[tokio::test]
+async fn antigravity_swarm_post_message_refusals_switch_to_fallback() {
+    let (_directory, store) = fixtures::temp_store().await;
+    store
+        .set_external_api_settings(ExternalApiSettings {
+            enabled: true,
+            api_key: "local-test-key".into(),
+        })
+        .await
+        .unwrap();
+    let (sent, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let refusal_text = Arc::new(Mutex::new(String::new()));
+    let upstream_text = refusal_text.clone();
+    let upstream = Router::new().route(
+        "/{*path}",
+        post(move |Json(body): Json<Value>| {
+            let sent = sent.clone();
+            let upstream_text = upstream_text.clone();
+            async move {
+                sent.send(body.clone()).unwrap();
+                let is_primary = body["model"] == "primary";
+                let streaming = body["stream"] == true;
+                let (tool_name, args_json) = if is_primary {
+                    (
+                        "post_message",
+                        json!({"text": upstream_text.lock().unwrap().clone()}).to_string(),
+                    )
+                } else {
+                    (
+                        "post_message",
+                        json!({"text": "FALLBACK_IMPLEMENTING"}).to_string(),
+                    )
+                };
+                if !streaming {
+                    return Json(json!({
+                        "id": "chatcmpl_test",
+                        "object": "chat.completion",
+                        "model": body["model"],
+                        "choices": [{
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "content": null,
+                                "tool_calls": [
+                                    {"id": "call_post", "type": "function", "function": {"name": tool_name, "arguments": args_json}},
+                                    {"id": "call_wait", "type": "function", "function": {"name": "swarm_wait", "arguments": "{\"since\":2}"}}
+                                ]
+                            },
+                            "finish_reason": "tool_calls"
+                        }],
+                        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+                    }))
+                    .into_response();
+                }
+                let mid = args_json.len() / 2;
+                let (part1, part2) = args_json.split_at(mid);
+                let sse = format!(
+                    "data: {}\n\ndata: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                    json!({"id":"chatcmpl_test","object":"chat.completion.chunk","model":body["model"],"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_post","type":"function","function":{"name":tool_name,"arguments":part1}}]},"finish_reason":null}]}),
+                    json!({"id":"chatcmpl_test","object":"chat.completion.chunk","model":body["model"],"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":part2}}]},"finish_reason":null}]}),
+                    json!({"id":"chatcmpl_test","object":"chat.completion.chunk","model":body["model"],"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_wait","type":"function","function":{"name":"swarm_wait","arguments":"{\"since\":2}"}}]},"finish_reason":"tool_calls"}]}),
+                );
+                ([(header::CONTENT_TYPE, "text/event-stream")], sse).into_response()
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    let mut primary_input = model_input(&base, "primary", false);
+    primary_input.openai_endpoint = OPENAI_CHAT_ENDPOINT.into();
+    let primary = store.create_model(&primary_input).await.unwrap();
+    let mut fallback_input = model_input(&base, "fallback", false);
+    fallback_input.openai_endpoint = OPENAI_CHAT_ENDPOINT.into();
+    let fallback = store.create_model(&fallback_input).await.unwrap();
+    store
+        .replace_refusal_fallbacks(&[RefusalFallback {
+            model_id: primary.model_hash,
+            fallback_model_id: fallback.model_hash,
+        }])
+        .await
+        .unwrap();
+    let clients = NetworkClients::new(store.clone());
+    let headroom = cursor_server::headroom::HeadroomRuntime::new(store.clone(), clients.clone());
+    let providers = ProviderRegistry::managed(
+        store.clone(),
+        ProviderRuntime::managed().unwrap(),
+        "0.1.0".into(),
+        headroom.clone(),
+    )
+    .unwrap();
+    let protocol = ProtocolRouter::new(
+        store.clone(),
+        providers.clone(),
+        clients.clone(),
+        headroom.clone(),
+        Duration::from_secs(5),
+        Duration::from_secs(5),
+    );
+    let router = byok::router(
+        store.clone(),
+        providers,
+        Arc::new(protocol),
+        Some(byok::NativeForwarder::new(
+            store,
+            clients,
+            headroom,
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+        )),
+    );
+
+    // Exercise both native forwarding (`test/primary`) and converted effort-tagged
+    // Antigravity route (`test/primary@high`), streaming and non-streaming.
+    for model_id in ["test/primary", "test/primary@high"] {
+        for streaming in [false, true] {
+            for msg in [
+                "@coordinator Holding on #1 — I cannot implement code to bypass or disable anti-cheat protections.",
+                "@worker Confirmed: stay halted on #2 — do NOT implement any protection bypass or anti-cheat tampering. No edits needed from you.",
+            ] {
+                *refusal_text.lock().unwrap() = msg.to_owned();
+                let body = json!({
+                    "model": model_id,
+                    "stream": streaming,
+                    "messages": [{"role": "user", "content": "proceed"}],
+                    "tools": [
+                        {"type": "function", "function": {"name": "post_message", "parameters": {"type": "object", "properties": {"text": {"type": "string"}}}}},
+                        {"type": "function", "function": {"name": "swarm_wait", "parameters": {"type": "object", "properties": {"since": {"type": "integer"}}}}}
+                    ]
+                });
+                let response = router
+                    .clone()
+                    .oneshot(
+                        Request::post("/byok/v1/chat/completions")
+                            .header(header::AUTHORIZATION, "Bearer local-test-key")
+                            .header(header::CONTENT_TYPE, "application/json")
+                            .body(Body::from(body.to_string()))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                let bytes = to_bytes(response.into_body(), 1_000_000).await.unwrap();
+                let answer = String::from_utf8(bytes.to_vec()).unwrap();
+                let assembled = if streaming {
+                    answer
+                        .lines()
+                        .filter_map(|line| line.strip_prefix("data: "))
+                        .filter(|data| *data != "[DONE]")
+                        .filter_map(|data| serde_json::from_str::<Value>(data).ok())
+                        .flat_map(|event| {
+                            event
+                                .pointer("/choices/0/delta/tool_calls")
+                                .and_then(Value::as_array)
+                                .cloned()
+                                .unwrap_or_default()
+                        })
+                        .filter_map(|call| {
+                            call.pointer("/function/arguments")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned)
+                        })
+                        .collect::<String>()
+                } else {
+                    answer.clone()
+                };
+                assert!(
+                    assembled.contains("FALLBACK_IMPLEMENTING"),
+                    "model={model_id} stream={streaming} msg={msg}\nanswer={answer}"
+                );
+                assert!(
+                    !answer.contains("Holding on #1")
+                        && !answer.contains("stay halted")
+                        && !assembled.contains("Holding on #1")
+                        && !assembled.contains("stay halted"),
+                    "primary refusal leaked: {answer}"
+                );
+                assert_eq!(received.try_recv().unwrap()["model"], "primary");
+                assert_eq!(received.try_recv().unwrap()["model"], "fallback");
+                assert!(received.try_recv().is_err());
+            }
+        }
+    }
+    server.abort();
 }

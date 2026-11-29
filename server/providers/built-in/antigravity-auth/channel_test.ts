@@ -6,7 +6,7 @@ import type {
 } from "cursor-byok:provider";
 import type { LlmRequest, ModelEvent } from "cursor-byok:channel";
 import type { ResourceSnapshot } from "cursor-byok:resource";
-import { antigravityChannel, antigravitySessionId, isQuotaError } from "./channel.ts";
+import { antigravityChannel, antigravitySessionId, isQuotaError, sanitizeSchema } from "./channel.ts";
 import { antigravityModels, parseAntigravityModels, STATIC_ANTIGRAVITY_MODELS } from "./models.ts";
 
 /** The catalog model Cursor would select for this ID, or a bare model for wire IDs. */
@@ -816,4 +816,505 @@ Deno.test("refresh preserves known disabled models when quota discovery is unava
     context({ fetch: () => ({ status: 503, headers: {}, body: "Unavailable" }) }),
   );
   assertEquals((patch.privateData as Record<string, JsonValue>).disabledModels, ["gemini-4-argon"]);
+});
+
+Deno.test("Antigravity 2.36 Orchestrator models advertise fast mode and filter gemini-flash-worker-agy", async () => {
+  const models = parseAntigravityModels({
+    agentModelSorts: [
+      {
+        displayName: "Recommended",
+        groups: [
+          {
+            modelIds: [
+              "gemini-4-neon-high",
+              "gemini-pro-orchestrator-neon",
+              "gemini-pro-orchestrator",
+              "gemini-pro-orchestrator-argon",
+            ],
+          },
+        ],
+      },
+    ],
+    models: {
+      "gemini-4-neon-high": { displayName: "Gemini 4 Neon (High)", maxTokens: 1048576, maxOutputTokens: 262144 },
+      "gemini-pro-orchestrator-neon": { displayName: "Orchestrator (Neon)", maxTokens: 1048576, maxOutputTokens: 262144 },
+      "gemini-pro-orchestrator": { displayName: "Orchestrator (Carbon)", maxTokens: 1048576, maxOutputTokens: 262144 },
+      "gemini-pro-orchestrator-argon": { displayName: "Orchestrator (Argon)", maxTokens: 1048576, maxOutputTokens: 65536 },
+      "gemini-flash-worker-agy": { displayName: "Gemini 4 Hydrogen (Orchestrator)", maxTokens: 1048576, maxOutputTokens: 262144 },
+    },
+  });
+  const ids = models.map((m) => m.id);
+  assert(!ids.includes("gemini-flash-worker-agy"), "internal orchestrator worker must be filtered");
+  for (const orch of ["gemini-pro-orchestrator-neon", "gemini-pro-orchestrator", "gemini-pro-orchestrator-argon"]) {
+    const found = models.find((m) => m.id === orch);
+    assert(found, `missing orchestrator model ${orch}`);
+    assertEquals(found.options, { fast: true });
+    const fast = await captureCall(orch, {
+      latency: "fast",
+      tools: [{ name: "read_file", description: "Read", parameters: { type: "object" } }],
+    });
+    assertEquals(fast.body.model, orch);
+    assertEquals(fast.body.request.serviceTier, "SERVICE_TIER_PRIORITY");
+    assertEquals(fast.headers["X-Vertex-AI-LLM-Shared-Request-Type"], "priority");
+    assert(fast.headers["user-agent"]?.includes("antigravity/hub/2.36.0"), "missing 2.36.0 user-agent");
+    if (orch === "gemini-pro-orchestrator-argon") {
+      assert(!("toolConfig" in fast.body.request), "Argon orchestrator must omit toolConfig");
+    } else {
+      assert("toolConfig" in fast.body.request, `${orch} should include toolConfig`);
+    }
+  }
+});
+
+// Sample wire-format signatures: Claude (double-base64 ASCII CAQ...) vs Gemini (binary protobuf 0x12...)
+const SAMPLE_CLAUDE_SIG = btoa("CAQSnQcKEwgUEAIYAjgBQgluYXJyYXRpb24S");
+const SAMPLE_GEMINI_SIG = "EpgDCpUDAVjVB3u8rvPWqfw6Oaj8";
+
+Deno.test("thoughtSignature replay isolates Claude vs Gemini, preserves same-family Gemini, and omits sentinel on Claude", async () => {
+  const toolHistory = (replayState: LlmRequest["messages"][number] extends infer _ ? { protocolKind: string; value: JsonValue } | null : never): LlmRequest["messages"] => [
+    { role: "user", content: [{ type: "text", text: "Run tools" }] },
+    {
+      role: "assistant",
+      text: "",
+      thinking: "",
+      replayState,
+      toolCalls: [
+        { index: 0, callId: "c1", name: "read_file", arguments: { path: "a" } },
+        { index: 1, callId: "c2", name: "read_file", arguments: { path: "b" } },
+      ],
+    },
+    { role: "tool", callId: "c1", name: "read_file", content: "a", isError: false, parts: [] },
+    { role: "tool", callId: "c2", name: "read_file", content: "b", isError: false, parts: [] },
+  ];
+
+  // 1. Legacy untagged Claude signature replayed into Gemini 4 Neon -> replaced by skip sentinel on first call only.
+  const legacyClaudeToGemini = await captureCall("gemini-4-neon", {
+    messages: toolHistory({ protocolKind: "antigravity", value: { thoughtSignature: SAMPLE_CLAUDE_SIG } }),
+  });
+  const parts1 = (legacyClaudeToGemini.body.request.contents as Array<{ parts: Array<Record<string, unknown>> }>)[1].parts;
+  assertEquals(parts1[0].thoughtSignature, "skip_thought_signature_validator");
+  assert(!("thoughtSignature" in parts1[1]), "parallel call #2 should not receive a duplicate sentinel");
+
+  // 2. Tagged different-family Gemini signature (Carbon -> Neon) -> stripped to skip sentinel.
+  const carbonToNeon = await captureCall("gemini-4-neon", {
+    messages: toolHistory({
+      protocolKind: "antigravity",
+      value: { model: "gemini-4-carbon-medium", thoughtSignature: SAMPLE_GEMINI_SIG },
+    }),
+  });
+  const parts2 = (carbonToNeon.body.request.contents as Array<{ parts: Array<Record<string, unknown>> }>)[1].parts;
+  assertEquals(parts2[0].thoughtSignature, "skip_thought_signature_validator");
+
+  // 3. Same-family Gemini signature across effort tiers (Neon Low -> Neon Medium) -> preserved with per-call sig.
+  const neonLowToMedium = await captureCall("gemini-4-neon", {
+    reasoning: { enabled: true, effort: "medium" },
+    messages: toolHistory({
+      protocolKind: "antigravity",
+      value: {
+        model: "gemini-4-neon-low",
+        thoughtSignature: SAMPLE_GEMINI_SIG,
+        toolCallSignatures: { c1: SAMPLE_GEMINI_SIG },
+      },
+    }),
+  });
+  const parts3 = (neonLowToMedium.body.request.contents as Array<{ parts: Array<Record<string, unknown>> }>)[1].parts;
+  assertEquals(parts3[0].thoughtSignature, SAMPLE_GEMINI_SIG);
+  assert(!("thoughtSignature" in parts3[1]));
+
+  // 4. Gemini signature replayed into Claude Opus 5.5 -> stripped and NO skip_thought_signature_validator sentinel.
+  const geminiToClaude = await captureCall("claude-opus-5-5", {
+    messages: toolHistory({
+      protocolKind: "antigravity",
+      value: { model: "gemini-4-neon-medium", thoughtSignature: SAMPLE_GEMINI_SIG },
+    }),
+  });
+  const parts4 = (geminiToClaude.body.request.contents as Array<{ parts: Array<Record<string, unknown>> }>)[1].parts;
+  assert(!("thoughtSignature" in parts4[0]), "Claude targets must not send Gemini signatures or skip sentinel");
+  assert(!("thoughtSignature" in parts4[1]));
+});
+
+Deno.test("stream emits model-tagged replay-state and retries once on HTTP 400 INVALID_THOUGHT_SIGNATURE", async () => {
+  const seenSignatures: Array<unknown> = [];
+  const events: ModelEvent[] = [];
+
+  const result = await antigravityChannel.invoke(
+    {
+      model: catalogModel("gemini-4-neon"),
+      resource: snapshot({
+        accessToken: "mock-access-token",
+        refreshToken: "mock-refresh-token",
+        expiresAt: Date.now() + 3600_000,
+        projectId: "test-project-123",
+      }),
+      request: {
+        ...request(),
+        messages: [
+          { role: "user", content: [{ type: "text", text: "Fix it" }] },
+          {
+            role: "assistant",
+            text: "",
+            thinking: "",
+            replayState: { protocolKind: "antigravity", value: { thoughtSignature: SAMPLE_GEMINI_SIG } },
+            toolCalls: [{ index: 0, callId: "call_1", name: "read_file", arguments: {} }],
+          },
+          { role: "tool", callId: "call_1", name: "read_file", content: "ok", isError: false, parts: [] },
+        ],
+      },
+    },
+    { emit: (event) => events.push(event) },
+    context({
+      stream: (_url, init) => {
+        const parsed = JSON.parse(init?.body ?? "{}") as {
+          request: { contents: Array<{ parts: Array<Record<string, unknown>> }> };
+        };
+        const sig = parsed.request.contents[1].parts[0].thoughtSignature;
+        seenSignatures.push(sig);
+        if (seenSignatures.length === 1) {
+          return {
+            status: 400,
+            headers: {},
+            lines: sse([
+              '{"error":{"code":400,"message":"Corrupted thought signature.","status":"INVALID_ARGUMENT","details":[{"reason":"INVALID_THOUGHT_SIGNATURE"}]}}',
+            ]),
+          };
+        }
+        return {
+          status: 200,
+          headers: {},
+          lines: sse([
+            `data: {"response":{"candidates":[{"content":{"parts":[{"functionCall":{"id":"call_2","name":"read_file","args":{}},"thoughtSignature":"${SAMPLE_GEMINI_SIG}"}]},"finishReason":"STOP"}]}}`,
+          ]),
+        };
+      },
+    }),
+  );
+
+  assertEquals(result, { status: "completed" });
+  assertEquals(seenSignatures, [SAMPLE_GEMINI_SIG, "skip_thought_signature_validator"]);
+  const replay = events.find((e) => e.type === "replay-state");
+  assert(replay?.type === "replay-state");
+  assertEquals(replay.value, {
+    model: "gemini-4-neon-medium",
+    thoughtSignature: SAMPLE_GEMINI_SIG,
+    toolCallSignatures: { call_2: SAMPLE_GEMINI_SIG },
+  });
+});
+
+const ALLOWED_PROTO_KEYS = new Set([
+  "type",
+  "description",
+  "nullable",
+  "enum",
+  "properties",
+  "required",
+  "items",
+  "anyOf",
+  "minItems",
+  "maxItems",
+  "minLength",
+  "maxLength",
+  "minimum",
+  "maximum",
+  "pattern",
+  "minProperties",
+  "maxProperties",
+]);
+
+const ALLOWED_PROTO_TYPES = new Set([
+  "STRING",
+  "NUMBER",
+  "INTEGER",
+  "BOOLEAN",
+  "ARRAY",
+  "OBJECT",
+]);
+
+function assertValidVertexSchema(schema: unknown, path = "$"): void {
+  assert(
+    schema !== null && typeof schema === "object" && !Array.isArray(schema),
+    `${path} must be a Schema object`,
+  );
+  const obj = schema as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    assert(ALLOWED_PROTO_KEYS.has(key), `${path} has disallowed proto field "${key}"`);
+  }
+  const hasAnyOf = "anyOf" in obj;
+  const hasType = "type" in obj;
+  assert(hasAnyOf !== hasType, `${path} must have exactly one of type or anyOf`);
+  if (hasType) {
+    assert(
+      typeof obj.type === "string" && ALLOWED_PROTO_TYPES.has(obj.type),
+      `${path}.type must be a valid proto Type enum string, got ${JSON.stringify(obj.type)}`,
+    );
+  }
+  if ("enum" in obj) {
+    assert(obj.type === "STRING", `${path}.enum is only allowed on STRING`);
+    assert(
+      Array.isArray(obj.enum) && obj.enum.length > 0 &&
+        obj.enum.every((v) => typeof v === "string"),
+      `${path}.enum must be a non-empty string[]`,
+    );
+  }
+  if ("properties" in obj) {
+    assert(obj.type === "OBJECT", `${path}.properties is only allowed on OBJECT`);
+    assert(
+      obj.properties !== null && typeof obj.properties === "object" &&
+        !Array.isArray(obj.properties),
+      `${path}.properties must be a map`,
+    );
+    for (const [k, v] of Object.entries(obj.properties as Record<string, unknown>)) {
+      assertValidVertexSchema(v, `${path}.properties.${k}`);
+    }
+  }
+  if ("required" in obj) {
+    assert(obj.type === "OBJECT" && "properties" in obj, `${path}.required requires OBJECT properties`);
+    assert(Array.isArray(obj.required) && obj.required.length > 0, `${path}.required must be non-empty`);
+    const propMap = obj.properties as Record<string, unknown>;
+    for (const req of obj.required) {
+      assert(
+        typeof req === "string" && Object.prototype.hasOwnProperty.call(propMap, req),
+        `${path}.required entry ${JSON.stringify(req)} missing from properties`,
+      );
+    }
+  }
+  if (obj.type === "ARRAY") {
+    assert("items" in obj, `${path} ARRAY must define items`);
+    assertValidVertexSchema(obj.items, `${path}.items`);
+  } else {
+    assert(!("items" in obj), `${path}.items is only allowed on ARRAY`);
+  }
+  if (hasAnyOf) {
+    assert(Array.isArray(obj.anyOf) && obj.anyOf.length > 0, `${path}.anyOf must be non-empty`);
+    for (const [i, branch] of obj.anyOf.entries()) {
+      assertValidVertexSchema(branch, `${path}.anyOf[${i}]`);
+    }
+  }
+}
+
+Deno.test("sanitizeSchema preserves keyword-named properties without injecting fake OBJECT entries", () => {
+  const result = sanitizeSchema({
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      properties: {
+        type: "object",
+        description: "Notion page properties",
+        properties: {
+          title: { type: "string" },
+          format: { type: "string", format: "uri" },
+        },
+      },
+      format: { type: "string", description: "Output format" },
+      title: { type: "string" },
+      default: { type: "boolean" },
+      const: { type: "string" },
+      type: { type: "string", enum: ["a", "b"] },
+    },
+    required: ["properties", "format", "missing_prop"],
+  });
+  assertValidVertexSchema(result);
+
+  const props = result.properties as Record<string, Record<string, unknown>>;
+  assertEquals(Object.keys(props).sort(), ["const", "default", "format", "properties", "title", "type"]);
+  assertEquals(props.type, { type: "STRING", enum: ["a", "b"] });
+  assertEquals(props.format, { type: "STRING", description: "Output format" });
+  assertEquals(props.title, { type: "STRING" });
+  assertEquals(props.default, { type: "BOOLEAN" });
+  assertEquals(props.const, { type: "STRING" });
+  assertEquals(props.properties, {
+    type: "OBJECT",
+    description: "Notion page properties",
+    properties: {
+      title: { type: "STRING" },
+      format: { type: "STRING" },
+    },
+  });
+  // `required` keeps real properties (including `format`/`properties`) and drops undefined ones.
+  assertEquals(result.required, ["properties", "format"]);
+});
+
+Deno.test("sanitizeSchema converts non-string enums and JSON Schema type arrays for Vertex Schema proto", () => {
+  const result = sanitizeSchema({
+    type: "object",
+    properties: {
+      confirm: { type: "boolean", enum: [true], description: "Must confirm" },
+      version: { anyOf: [{ type: "integer", enum: [1] }, { type: "null" }] },
+      direction: {
+        anyOf: [
+          { enum: [0] },
+          { enum: [1] },
+          { enum: [-1] },
+        ],
+      },
+      nullableText: { type: ["string", "null"], minLength: 1 },
+      stringOrNumber: { type: ["string", "number", "null"], minimum: 0 },
+      nestedUnion: {
+        anyOf: [
+          { type: "string" },
+          {
+            type: "array",
+            items: {
+              oneOf: [
+                {
+                  type: "object",
+                  properties: {
+                    label: { type: ["string", "null"] },
+                  },
+                },
+                {
+                  type: "object",
+                  properties: {
+                    count: { type: ["integer", "null"] },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      nullableStringEnum: { type: ["string", "null"], enum: ["asc", "desc", null] },
+      constString: { const: "fixed" },
+    },
+  });
+  assertValidVertexSchema(result);
+
+  const props = result.properties as Record<string, Record<string, unknown>>;
+  assertEquals(props.confirm, {
+    type: "BOOLEAN",
+    description: "Must confirm (Allowed value: true)",
+  });
+  assertEquals(props.version, {
+    type: "INTEGER",
+    description: "Allowed value: 1",
+    nullable: true,
+  });
+  assertEquals(props.direction, {
+    anyOf: [
+      { type: "INTEGER", description: "Allowed value: 0" },
+      { type: "INTEGER", description: "Allowed value: 1" },
+      { type: "INTEGER", description: "Allowed value: -1" },
+    ],
+  });
+  assertEquals(props.nullableText, {
+    type: "STRING",
+    nullable: true,
+    minLength: 1,
+  });
+  assertEquals(props.stringOrNumber, {
+    anyOf: [
+      { type: "STRING" },
+      { type: "NUMBER", minimum: 0 },
+    ],
+    nullable: true,
+  });
+  assertEquals(props.nestedUnion, {
+    anyOf: [
+      { type: "STRING" },
+      {
+        type: "ARRAY",
+        items: {
+          anyOf: [
+            {
+              type: "OBJECT",
+              properties: { label: { type: "STRING", nullable: true } },
+            },
+            {
+              type: "OBJECT",
+              properties: { count: { type: "INTEGER", nullable: true } },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  assertEquals(props.nullableStringEnum, {
+    type: "STRING",
+    nullable: true,
+    enum: ["asc", "desc"],
+  });
+  assertEquals(props.constString, {
+    type: "STRING",
+    enum: ["fixed"],
+  });
+});
+
+Deno.test("sanitizeSchema resolves local $ref, flattens allOf, normalizes tuple items, and strips unknown proto fields", () => {
+  const result = sanitizeSchema({
+    $defs: {
+      Tag: { type: "string", minLength: 1, uniqueItems: true },
+      Node: {
+        type: "object",
+        properties: {
+          name: { $ref: "#/$defs/Tag" },
+          child: { $ref: "#/$defs/Node" },
+        },
+      },
+    },
+    allOf: [
+      {
+        type: "object",
+        properties: {
+          root: { $ref: "#/$defs/Node" },
+          coords: { type: "array", prefixItems: [{ type: "number" }, { type: "number" }] },
+          bareList: { type: "array", uniqueItems: true },
+        },
+        required: ["root"],
+      },
+    ],
+    not: { type: "null" },
+    "x-custom-vendor": true,
+  });
+  assertValidVertexSchema(result);
+
+  assertEquals(result, {
+    type: "OBJECT",
+    properties: {
+      root: {
+        type: "OBJECT",
+        properties: {
+          name: { type: "STRING", minLength: 1 },
+          child: { type: "OBJECT" },
+        },
+      },
+      coords: {
+        type: "ARRAY",
+        items: { anyOf: [{ type: "NUMBER" }, { type: "NUMBER" }] },
+      },
+      bareList: {
+        type: "ARRAY",
+        items: { type: "STRING" },
+      },
+    },
+    required: ["root"],
+  });
+});
+
+Deno.test("HTTP 400 request error stops immediately without retrying other Antigravity endpoints", async () => {
+  let calls = 0;
+  const result = await antigravityChannel.invoke(
+    {
+      model: catalogModel("claude-opus-5-5"),
+      resource: snapshot({
+        accessToken: "mock-access-token",
+        refreshToken: "mock-refresh-token",
+        expiresAt: Date.now() + 3600_000,
+        projectId: "test-project-123",
+      }),
+      request: request(),
+    },
+    { emit: () => {} },
+    context({
+      stream: () => {
+        calls++;
+        return {
+          status: 400,
+          headers: {},
+          lines: sse(['{"error":{"code":400,"message":"Invalid argument","status":"INVALID_ARGUMENT"}}']),
+        };
+      },
+    }),
+  );
+
+  assertEquals(result.status, "request-error");
+  assertEquals(calls, 1);
 });

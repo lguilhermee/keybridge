@@ -1,6 +1,7 @@
 import type { IconifyIcon } from "@iconify/react/offline";
 import type { ReactNode } from "react";
 import { NavLink } from "react-router-dom";
+import antigravityIconUrl from "../shared/assets/icons/antigravity.svg";
 import cursorIconUrl from "../shared/assets/icons/cursor.svg";
 import { Icon } from "../shared/ui/Icon";
 import { TooltipTrigger } from "../shared/ui/TooltipTrigger";
@@ -13,15 +14,16 @@ type RailItem = {
   path: string;
   label: string;
   icon: IconifyIcon | string;
-  badge?: "cursor" | "codex" | "claude-code" | "update";
+  badge?: "cursor" | "codex" | "claude-code" | "antigravity" | "update";
 };
 
 export function IconRail({ onOpenPalette }: { onOpenPalette: () => void }) {
-  const { cursorHarness, codexHarness, claudeCodeHarness } = useAppStore();
+  const { cursorHarness, codexHarness, claudeCodeHarness, antigravityHarness } = useAppStore();
   const { availableVersion } = useUpdateStore();
   const cursorLocal = cursorHarness?.settings_applied ?? false;
   const codexConnected = codexHarness?.integration === "enabled";
   const claudeCodeConnected = claudeCodeHarness?.integration === "enabled";
+  const antigravityConnected = antigravityHarness?.integration === "enabled";
   const items: RailItem[] = [
     { path: "/", label: t("Overview"), icon: homeIcon },
     { path: "/calls", label: t("Calls"), icon: activityIcon },
@@ -44,6 +46,12 @@ export function IconRail({ onOpenPalette }: { onOpenPalette: () => void }) {
       icon: claudeIcon,
       badge: "claude-code",
     },
+    {
+      path: "/antigravity",
+      label: antigravityHarness ? `Antigravity · ${antigravityConnected ? t("Connected") : t("Not connected")}` : "Antigravity",
+      icon: antigravityIconUrl,
+      badge: "antigravity",
+    },
   ];
   const settingsLabel = availableVersion ? `${t("Settings")} · ${t("Update available")}` : t("Settings");
 
@@ -62,6 +70,7 @@ export function IconRail({ onOpenPalette }: { onOpenPalette: () => void }) {
         />}
         {item.badge === "codex" && codexHarness && <span className={styles.badge} data-on={codexConnected || undefined} aria-hidden="true" />}
         {item.badge === "claude-code" && claudeCodeHarness && <span className={styles.badge} data-on={claudeCodeConnected || undefined} aria-hidden="true" />}
+        {item.badge === "antigravity" && antigravityHarness && <span className={styles.badge} data-on={antigravityConnected || undefined} aria-hidden="true" />}
       </RailLink>)}
     </div>
     <div className={styles.bottom}>

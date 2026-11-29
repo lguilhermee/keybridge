@@ -1,5 +1,6 @@
 //! Exposes the local desktop application integration.
 mod account;
+mod antigravity;
 mod ca;
 mod claude_code;
 mod codex;
@@ -7,6 +8,7 @@ mod process;
 mod proxy;
 mod settings;
 
+pub use antigravity::{AntigravityHarness, AntigravityHarnessStatus};
 pub use claude_code::{ClaudeCodeHarness, ClaudeCodeHarnessStatus};
 pub use codex::{CodexHarness, CodexHarnessStatus};
 

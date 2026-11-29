@@ -27,6 +27,7 @@ pub struct App {
     harness: CursorHarness,
     codex: CodexHarness,
     claude_code: crate::local_app::ClaudeCodeHarness,
+    antigravity: crate::local_app::AntigravityHarness,
     headroom: crate::headroom::HeadroomRuntime,
     store: Store,
 }
@@ -91,6 +92,7 @@ impl App {
         let harness = control.cursor_harness().clone();
         let codex = control.codex_harness().clone();
         let claude_code = control.claude_code_harness().clone();
+        let antigravity = control.antigravity_harness().clone();
         let mut router = api::router(registry.clone(), clients)?.merge(byok);
         router = match &config.console {
             Some(ConsoleSource::Directory(directory)) => {
@@ -107,6 +109,7 @@ impl App {
             harness,
             codex,
             claude_code,
+            antigravity,
             headroom,
             store,
             config,
@@ -158,14 +161,17 @@ impl App {
         self.harness.set_backend_addr(address);
         self.codex.set_backend_addr(address);
         self.claude_code.set_backend_addr(address);
+        self.antigravity.set_backend_addr(address);
         tracing::info!(%address, "cursor server listening");
-        // The service port can differ between runs, so Codex is pointed at this one.
+        // The service port can differ between runs, so local harnesses are pointed at this one.
         self.codex.refresh().await;
         self.claude_code.refresh().await;
+        self.antigravity.refresh().await;
         let registry = self.registry;
         let harness = self.harness;
         let codex = self.codex;
         let claude_code = self.claude_code;
+        let antigravity = self.antigravity;
         let graceful = shutdown.clone();
         let server = axum::serve(listener, self.router)
             .with_graceful_shutdown(async move {
@@ -187,6 +193,9 @@ impl App {
                 if let Err(error) = claude_code.release().await {
                     tracing::warn!(%error, "failed to release the Claude Code settings after server stop");
                 }
+                if let Err(error) = antigravity.release().await {
+                    tracing::warn!(%error, "failed to release the Antigravity config after server stop");
+                }
                 result?
             },
             () = shutdown.cancelled() => {
@@ -199,6 +208,9 @@ impl App {
                 }
                 if let Err(error) = claude_code.release().await {
                     tracing::warn!(%error, "failed to release the Claude Code settings during shutdown");
+                }
+                if let Err(error) = antigravity.release().await {
+                    tracing::warn!(%error, "failed to release the Antigravity config during shutdown");
                 }
                 registry.shutdown().await;
                 match tokio::time::timeout(Duration::from_secs(10), &mut server).await {

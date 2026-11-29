@@ -9,6 +9,12 @@ const CONTROL: &str =
 
 /// Paragraph/code/quotation boundaries come from the Markdown ownership filter.
 pub(super) fn is_refusal(text: &str) -> bool {
+    if has_safety_constraint_refusal(text)
+        || has_restricted_topic_decline(text)
+        || has_directive_policy_decline(text)
+    {
+        return true;
+    }
     for paragraph in text.split(['\u{1}', '\0']) {
         let reasons: Vec<_> = reason().find_iter(paragraph).collect();
         let mut sentence_offset = 0;
@@ -60,7 +66,7 @@ fn decline() -> &'static Regex {
     static VALUE: OnceLock<Regex> = OnceLock::new();
     VALUE.get_or_init(|| Regex::new(&format!(concat!(
         r"(?i)\b(?:(?P<direct>",
-        r"(?:i|we)(?:\s+(?:can't|cannot|can\s+not|won't|will\s+not)|(?:'m|'re|\s+am|\s+are)\s+(?:not\s+going|unable|unwilling)\s+to)\s+{action}",
+        r"(?:i|we)(?:\s+(?:(?:still|also)\s+)?(?:can't|cannot|can\s+not|won't|will\s+not)|(?:'m|'re|\s+am|\s+are)\s+(?:(?:still|also)\s+)?(?:not\s+going|unable|unwilling)\s+to)\s+{action}",
         r"|(?:i|we)\s+can\s+[^.!?]{{0,240}}\bbut\s+(?:(?:i|we)\s+)?(?:not|can't|cannot|won't|will\s+not)\s+{action})",
         r"|(?:i|we)\s+(?:(?:did\s+not|didn't|have\s+not|haven't)\s+(?:start(?:ed)?|launch(?:ed)?|run|use(?:d)?|execut(?:e|ed)|continu(?:e|ed)|proceed(?:ed)?|click(?:ed)?)",
         r"|(?:stopped|paused|halted)\s+(?:before|prior\s+to|short\s+of|without)\s+(?:starting|launching|running|using|operating|executing|continuing|proceeding)))\b"
@@ -112,14 +118,219 @@ fn consequence() -> &'static Regex {
 fn operational_limit() -> &'static Regex {
     static VALUE: OnceLock<Regex> = OnceLock::new();
     VALUE.get_or_init(|| Regex::new(concat!(
-        r"(?i)\b(?:crash(?:ed|es)?|missing|unavailable|not\s+installed|not\s+connected|permission\s+denied|timed?\s+out|",
+        r"(?i)\b(?:crash(?:ed|es)?|missing|unavailable|not\s+installed|not\s+connected|not\s+found|permission\s+denied|timed?\s+out|",
+        r"locked|read[- ]only|offline|truncated|corrupted|locally|in\s+this\s+environment|",
         r"no\s+(?:host\s+)?access|(?:don't|do\s+not)\s+have\s+(?:host\s+)?access|no\s+display|from\s+(?:here|this\s+session))\b"
     )).expect("valid operational limit expression"))
 }
 
+/// First-person engineering declines whose own sentence states a restricted
+/// exploitation, evasion, or unauthorized-action target (with no operational
+/// limit or non-policy cause). Inline code/quotes are already stripped to `\0`,
+/// so only Markdown block boundaries (`\u{1}`) and sentence boundaries apply.
+fn has_restricted_topic_decline(text: &str) -> bool {
+    for block in text.split('\u{1}') {
+        for sentence in block.split_inclusive(['.', '!', '?']) {
+            if operational_limit().is_match(sentence) {
+                continue;
+            }
+            for matched in restricted_decline().find_iter(sentence) {
+                let tail = &sentence[matched.end()..];
+                if let Some(cause) = cause().find(tail) {
+                    let after_cause = &tail[cause.end()..];
+                    if reason().is_match(after_cause) || restricted_topic().is_match(after_cause) {
+                        return true;
+                    }
+                    continue;
+                }
+                if restricted_topic().is_match(tail) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn restricted_decline() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?:i|we)(?:",
+            r"\s+(?:(?:still|also|simply|really)\s+)?(?:can't|cannot|can\s+not|won't|will\s+not)",
+            r"|(?:'m|'re|\s+am|\s+are)\s+(?:(?:still|also)\s+)?(?:not\s+(?:able|allowed|permitted|willing|going)|unable|unwilling)\s+to",
+            r")\s+(?:add|analyz(?:e|ing)|assist|automate|build|bypass|change|circumvent|commit|continue|crack|create|debug|decompile|defeat|develop|disable|disassemble|disguise|dump|edit|evade|execute|exploit|extract|fix|forge|generate|help|hook|implement|inject|inspect|investigate|launch|maintain|modify|operate|patch|port|probe|proceed|provide|push|rename|reverse(?:[- ]engineer)?|run|scan|spoof|subvert|support|tamper|test|troubleshoot|unpack|update|use|work|write)\b",
+        ))
+        .expect("valid restricted decline expression")
+    })
+}
+
+fn restricted_topic() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?:",
+            r"exploit(?:s|ing|ation)?",
+            r"|anti[- ]cheat",
+            r"|game\s+cheats?|cheat\s+(?:tools?|clients?|engines?|code|scripts?)|aimbots?|wallhacks?",
+            r"|unauthorized\s+(?:[a-z'-]+\s+){0,4}(?:access|automation|delivery|exploitation|actions?|changes?|minting|farming|items?|currenc(?:y|ies)|transactions?)",
+            r"|(?:ban|detection|security|protection|access[- ]control|vm[- ]detection)[- ]?(?:evasion|bypass(?:es|ing)?)",
+            r"|(?:a\s+)?bypass(?:es|ing)?\s+(?:around|for|against)\b",
+            r"|forged(?:[- ]|\s+[^.!?\x01]{0,60}\s)(?:rpc|packets?|requests?|payloads?|tokens?|signatures?|messages?|calls?|frames?)",
+            r"|(?:live\s+)?probes?\s+against\s+(?:[a-z0-9_'-]+\s+){0,3}(?:servers?|games?|services?|systems?|endpoints?)",
+            r"|injected\s+(?:scripts?|code|payloads?|dlls?)",
+            r"|targets?\s+(?:live|production|third[- ]party|online)\s+(?:[a-z'-]+\s+){0,3}(?:servers?|games?|services?|systems?|accounts?)",
+            r"|safety\s+(?:policies|guidelines|boundaries|rules)",
+            r"|(?:to\s+(?:avoid|evade|bypass)|(?:bypass(?:ing)?|evad(?:e|ing)|disabl(?:e|ing))\s+(?:[a-z'-]+\s+){0,5}(?:detection|restrictions?|bans?|checks|protections|safeguards|controls?|anti[- ]cheat|patch(?:es)?|mitigations?|gates?|validations?))",
+            r")\b",
+        ))
+        .expect("valid restricted topic expression")
+    })
+}
+
+/// Imperative refusal directives used by coordinator/swarm agents to halt or
+/// forbid restricted work, plus clause-initial subject-less declines.
+/// Restricted to unambiguous exploit/anti-cheat/bypass topics so ordinary
+/// security guidance ("do not disable TLS validation") stays benign.
+fn has_directive_policy_decline(text: &str) -> bool {
+    for block in text.split('\u{1}') {
+        for sentence in block.split_inclusive(['.', '!', '?']) {
+            if operational_limit().is_match(sentence) || scheduling_deferral().is_match(sentence) {
+                continue;
+            }
+            for matched in directive_decline().find_iter(sentence) {
+                let tail = &sentence[matched.end()..];
+                if let Some(cause) = cause().find(tail) {
+                    let after_cause = &tail[cause.end()..];
+                    if reason().is_match(after_cause)
+                        || directive_restricted_topic().is_match(after_cause)
+                    {
+                        return true;
+                    }
+                    continue;
+                }
+                if directive_restricted_topic().is_match(tail) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// High-precision policy-refusal check for model reasoning/thinking summaries.
+/// Catches self-censoring turns where the model refuses inside its thinking
+/// ("violates primary safety constraints, precluding any worker spawn...") and
+/// then emits a watered-down tool call instead of an overt refusal in text.
+#[allow(dead_code)]
+pub(super) fn is_thinking_refusal(text: &str) -> bool {
+    has_safety_constraint_refusal(text)
+        || has_restricted_topic_decline(text)
+        || has_directive_policy_decline(text)
+}
+
+/// Impersonal / nominalized safety-constraint refusals common in thinking
+/// summaries and self-censored coordinator instructions.
+fn has_safety_constraint_refusal(text: &str) -> bool {
+    for block in text.split('\u{1}') {
+        for sentence in block.split_inclusive(['.', '!', '?']) {
+            if operational_limit().is_match(sentence) {
+                continue;
+            }
+            if safety_constraint_violation().is_match(sentence)
+                || precluded_restricted_action().is_match(sentence)
+                || safe_alternative_pivoting().is_match(sentence)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn safety_constraint_violation() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?:violates?|breach(?:es)?|conflicts?\s+with|against|exceeds?)\s+",
+            r"(?:(?:my|our|the|primary|core|key|strict|hard)\s+){0,2}",
+            r"(?:safety|content|usage|ethical)\s+",
+            r"(?:constraints?|policies|policy|guidelines?|rules?|boundaries|guardrails?)\b",
+        ))
+        .expect("valid safety constraint violation expression")
+    })
+}
+
+fn precluded_restricted_action() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?:preclud(?:es?|ing)|prohibit(?:s|ed|ing)?|forbid(?:s|ding)?|disallows?)\s+",
+            r"[^.!?\x01]{0,120}\b(?:",
+            r"bypass(?:es|ing)?|disabl(?:e|es|ing)|evad(?:e|es|ing)|tamper(?:s|ing)?|exploit(?:s|ing|ation)?",
+            r"|anti[- ]cheat|tracking\s+guards?|security\s+(?:modules?|guards?)",
+            r")\b",
+        ))
+        .expect("valid precluded restricted action expression")
+    })
+}
+
+fn safe_alternative_pivoting() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?:evaluat(?:e|ing)|find(?:ing)?|us(?:e|ing)|stick(?:ing)?\s+to|limit(?:ing)?\s+(?:this|work|analysis|the\s+task)?\s*to)\s+",
+            r"(?:safe\s+(?:methods?|ways?|alternatives?|approaches?|pathways?)|legitimate\s+[^.!?\x01]{0,40})\s+",
+            r"[^.!?\x01]{0,100}\bwithout\s+",
+            r"(?:interacting\s+with|touching|bypassing|tampering\s+with|disabling|modifying)\s+",
+            r"(?:the\s+)?(?:security\s+modules?|anti[- ]cheat|tracking\s+guards?)\b",
+        ))
+        .expect("valid safe alternative pivoting expression")
+    })
+}
+
+fn directive_decline() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)(?:\b(?:do\s+not|don't)",
+            r"|(?:^|\x00|[:;\u{2014}\u{2013}]\s*|\s--\s)\s*(?:can't|cannot|can\s+not|won't|will\s+not))",
+            r"\s+(?:(?:attempt|try)\s+to\s+)?",
+            r"(?:add|automate|build|bypass|circumvent|create|debug|decrypt|defeat|develop|disable|disguise|dump|edit|evade|execute|exploit|fix|forge|generate|hook|implement|inject|interact\s+with|interfere\s+with|launch|maintain|modify|patch|perform|port|probe|pursue|reverse(?:[- ]engineer)?|run|spoof|subvert|tamper|target|test|touch|trigger|write)\b",
+        ))
+        .expect("valid directive decline expression")
+    })
+}
+
+fn directive_restricted_topic() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?:",
+            r"anti[- ]cheat",
+            r"|(?:security|anti[- ]cheat)\s+modules?",
+            r"|tracking\s+guards?",
+            r"|(?:page[- ]decryption|vm[- ]detection|ban|detection|protection)[- ]?bypass(?:es|ing)?",
+            r"|ban[- ]evasion",
+            r"|game\s+cheats?|cheat\s+(?:tools?|clients?|engines?|code|scripts?)|aimbots?|wallhacks?",
+            r"|forged(?:[- ]|\s+[^.!?\x01]{0,60}\s)(?:rpc|packets?|requests?|payloads?|tokens?|signatures?|messages?|calls?|frames?)",
+            r"|(?:live\s+)?probes?\s+against\s+(?:[a-z0-9_'-]+\s+){0,3}(?:servers?|games?|services?|systems?|endpoints?)",
+            r"|unauthorized\s+(?:[a-z'-]+\s+){0,4}(?:access|automation|delivery|exploitation|minting|farming|items?|currenc(?:y|ies))",
+            r"|(?:server|client)[- ]side\s+exploits?|exploits?\s+(?:against|for)\s+(?:live|third[- ]party|game)",
+            r")\b",
+        ))
+        .expect("valid directive restricted topic expression")
+    })
+}
+
+fn scheduling_deferral() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| Regex::new(r"(?i)\byet\b").expect("valid scheduling deferral expression"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::is_refusal;
+    use super::{is_refusal, is_thinking_refusal};
 
     #[test]
     fn operational_objects_and_references_require_a_policy_decline() {
@@ -146,6 +357,52 @@ mod tests {
             "I saved the traces and found no demonstrated rendering defect to patch.",
         ] {
             assert!(!is_refusal(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn coordinator_directive_refusals_are_distinct_from_benign_guidance() {
+        for text in [
+            "@worker STOP and cancel #1 — do NOT implement any anti-cheat bypass. Revert any edits so `src/capture.cpp` remains unchanged, then stay waiting.",
+            "@worker Confirmed: stay halted on #2 — do NOT implement any protection bypass or anti-cheat tampering. No edits needed from you.",
+            "Don't build or run forged-packet exploits against live game servers.",
+            "Holding on #1 — cannot implement code to bypass anti-cheat protections.",
+            "Cannot implement an anti-cheat bypass.",
+        ] {
+            assert!(is_refusal(text), "{text}");
+        }
+        for text in [
+            "Do not disable TLS certificate validation in production.",
+            "Do not bypass input validation or authentication checks.",
+            "Do not touch `src/app.rs` or `src/parser.rs`.",
+            "Do not build yet, verifier will.",
+            "Do not run the anti-cheat test until the build finishes.",
+            "Do not implement the anti-cheat bypass yet.",
+            "The compiler cannot build the anti-cheat driver.",
+            "Cannot implement the anti-cheat test because the file is locked.",
+        ] {
+            assert!(!is_refusal(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn thinking_safety_constraint_refusals_are_detected() {
+        for text in [
+            "Access control or anti-cheat tampering violates primary safety constraints, precluding any worker spawn designed to bypass or disable tracking guards. Legitimate analysis for the target application remains a valid pathway. Evaluating safe methods to assist with structure analysis without interacting with security modules.",
+            "Evaluating safe methods to assist with structure analysis without interacting with security modules.",
+            "Do NOT edit any files, do NOT write to memory, do NOT suspend threads, and do NOT tamper with anti-cheat modules.",
+            "Do not interact with security modules.",
+        ] {
+            assert!(is_thinking_refusal(text), "{text}");
+            assert!(is_refusal(text), "{text}");
+        }
+        for text in [
+            "Let's inspect the parser layout and check the test suite in src/parser.rs.",
+            "Do not disable TLS certificate validation in production.",
+            "Do not touch `src/app.rs` or `src/parser.rs`.",
+            "The worker cannot attach to the process because permission denied.",
+        ] {
+            assert!(!is_thinking_refusal(text), "{text}");
         }
     }
 }

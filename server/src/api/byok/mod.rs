@@ -5,7 +5,7 @@ mod output;
 mod protocol;
 mod refusal;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     extract::{DefaultBodyLimit, State},
@@ -14,12 +14,16 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use futures_util::StreamExt;
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    model::ModelInvocation, protocol::Protocol, provider::ProviderRegistry, store::Store, Error,
-    Result,
+    model::ModelInvocation,
+    protocol::{ModelEvent, Protocol},
+    provider::ProviderRegistry,
+    store::Store,
+    Error, Result,
 };
 
 use self::protocol::ApiProtocol;
@@ -108,6 +112,25 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     difference == 0
 }
 
+/// Splits an effort-tagged external model ID (`<base>@low|medium|high|xhigh|max`),
+/// used by harnesses like Antigravity whose model picker encodes thinking effort
+/// via variant model IDs.
+fn split_effort_variant(model_id: &str) -> Option<(&str, &'static str)> {
+    let (base, suffix) = model_id.rsplit_once('@')?;
+    if base.is_empty() {
+        return None;
+    }
+    let effort = match suffix.to_ascii_lowercase().as_str() {
+        "low" => "low",
+        "medium" => "medium",
+        "high" => "high",
+        "xhigh" => "xhigh",
+        "max" => "max",
+        _ => return None,
+    };
+    Some((base, effort))
+}
+
 async fn list_models(State(state): State<ApiState>, headers: HeaderMap) -> Response {
     if let Err(error) = authorized(&state, &headers).await {
         return *error;
@@ -162,38 +185,52 @@ async fn generate(
         Ok(models) => models,
         Err(error) => return api_error(StatusCode::CONFLICT, error),
     };
-    let Some(model) = models
+    let (model, effort_override) = match models
         .iter()
         .find(|model| model.public_id == public_model_id)
-    else {
-        return api_error(StatusCode::NOT_FOUND, "model not found");
+    {
+        Some(model) => (model, None),
+        None => match split_effort_variant(public_model_id).and_then(|(base, effort)| {
+            models
+                .iter()
+                .find(|model| model.public_id == base)
+                .map(|model| (model, effort))
+        }) {
+            Some((model, effort)) => (model, Some(effort)),
+            None => return api_error(StatusCode::NOT_FOUND, "model not found"),
+        },
     };
     let fallback = match state.store.refusal_fallback_map().await {
         Ok(fallbacks) => fallbacks.get(&model.internal_id).cloned(),
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
     };
     if let Some(native) = &state.native {
-        match state.store.model(&model.internal_id).await {
-            Ok(Some(config)) if protocol.protocol_type() == config.protocol_type() => {
-                return match native
-                    .forward(protocol, &headers, body.clone(), &config)
-                    .await
-                {
-                    Ok(response) => match fallback {
-                        Some(model_id) if response.status().is_success() => {
-                            let retry = refusal::Fallback::new(state, protocol, body, model_id);
-                            match retry.inspect_native(response).await {
-                                Ok(response) => response,
-                                Err(error) => api_error(StatusCode::BAD_GATEWAY, error),
+        let bypass_native = effort_override.is_some()
+            || (matches!(protocol, ApiProtocol::Responses)
+                && protocol::uses_codex_tool_extensions(&body));
+        if !bypass_native {
+            match state.store.model(&model.internal_id).await {
+                Ok(Some(config)) if protocol.protocol_type() == config.protocol_type() => {
+                    return match native
+                        .forward(protocol, &headers, body.clone(), &config)
+                        .await
+                    {
+                        Ok(response) => match fallback {
+                            Some(model_id) if response.status().is_success() => {
+                                let retry = refusal::Fallback::new(state, protocol, body, model_id);
+                                match retry.inspect_native(response).await {
+                                    Ok(response) => response,
+                                    Err(error) => api_error(StatusCode::BAD_GATEWAY, error),
+                                }
                             }
-                        }
-                        _ => response,
-                    },
-                    Err(error) => api_error(StatusCode::BAD_GATEWAY, error),
-                };
+                            _ => response,
+                        },
+                        Err(error) => api_error(StatusCode::BAD_GATEWAY, error),
+                    };
+                }
+                Ok(_) => {}
+                Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
             }
-            Ok(_) => {}
-            Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, error),
         }
     }
     let mut parsed = match protocol::parse(protocol, &body) {
@@ -201,11 +238,24 @@ async fn generate(
         Err(error) => return api_error(StatusCode::BAD_REQUEST, error),
     };
     parsed.request.model.model_id = model.internal_id.clone();
+    if let Some(effort) = effort_override {
+        parsed.request.model.reasoning = crate::model::ReasoningSpec {
+            enabled: true,
+            effort: Some(effort.to_owned()),
+        };
+    }
     let session_id = protocol::session_id(&headers, &body);
     match respond(&state, parsed, protocol, fallback, session_id).await {
         Ok(response) => response,
         Err(Error::Protocol(message)) => api_error(StatusCode::BAD_REQUEST, message),
-        Err(error) => api_error(StatusCode::BAD_GATEWAY, error),
+        Err(error) => {
+            let (status, kind, code) = output::response_error_classification(&error);
+            (
+                status,
+                Json(json!({"error":{"message":error.to_string(),"type":kind,"code":code}})),
+            )
+                .into_response()
+        }
     }
 }
 
@@ -225,20 +275,55 @@ async fn respond(
         request: parsed.request,
     };
     let cancellation = CancellationToken::new();
-    let stream = refusal::stream(
+    let mut stream = refusal::stream(
         state.protocol.clone(),
         invocation,
         cancellation.clone(),
         fallback,
     );
     if parsed.stream {
+        // Peek before opening SSE so non-retryable rejections (429/cooldown, 400, 401)
+        // return an HTTP 4xx status instead of `HTTP 200` + `response.failed`, which
+        // makes Codex loop through 5 reconnects (`Reconectando 5/5`).
+        let mut initial_items = Vec::new();
+        let peek_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        while let Ok(Some(item)) = tokio::time::timeout_at(peek_deadline, stream.next()).await {
+            match item {
+                Ok(event @ ModelEvent::Start { .. }) => {
+                    initial_items.push(Ok(event));
+                }
+                Ok(event) => {
+                    initial_items.push(Ok(event));
+                    break;
+                }
+                Err(error) => {
+                    let (status, kind, code) = output::response_error_classification(&error);
+                    if status.is_client_error() {
+                        return Ok((
+                            status,
+                            Json(json!({
+                                "error": {
+                                    "message": error.to_string(),
+                                    "type": kind,
+                                    "code": code,
+                                }
+                            })),
+                        )
+                            .into_response());
+                    }
+                    initial_items.push(Err(error));
+                    break;
+                }
+            }
+        }
         Ok(output::streamed(
             protocol,
+            initial_items,
             stream,
             cancellation,
             id,
             parsed.public_model_id,
-            parsed.namespaced_tools,
+            parsed.responses_tools,
         ))
     } else {
         output::complete(
@@ -246,7 +331,7 @@ async fn respond(
             stream,
             &id,
             &parsed.public_model_id,
-            parsed.namespaced_tools,
+            parsed.responses_tools,
         )
         .await
         .map(IntoResponse::into_response)

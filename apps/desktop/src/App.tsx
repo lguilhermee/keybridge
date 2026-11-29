@@ -7,6 +7,7 @@ import { AppFrame } from "./shell/AppFrame";
 import { AppLayout } from "./shell/AppLayout";
 import { CallsPage } from "./features/calls/CallsPage";
 import { CallDetailsPage } from "./features/calls/CallDetailsPage";
+import { AntigravityPage } from "./features/antigravity/AntigravityPage";
 import { CodexPage } from "./features/codex/CodexPage";
 import { ClaudeCodePage } from "./features/claude-code/ClaudeCodePage";
 import { CursorPage } from "./features/cursor/CursorPage";
@@ -33,6 +34,7 @@ export function App() {
               <Route path="cursor" element={<CursorPage />} />
               <Route path="codex" element={<CodexPage />} />
               <Route path="claude-code" element={<ClaudeCodePage />} />
+              <Route path="antigravity" element={<AntigravityPage />} />
               <Route path="settings/:section?" element={<SettingsPage />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />

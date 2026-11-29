@@ -2,7 +2,10 @@
 use axum::{extract::State, Json};
 
 use crate::{
-    local_app::{ClaudeCodeHarnessStatus, CodexHarnessStatus, CursorHarnessStatus, SetEnabled},
+    local_app::{
+        AntigravityHarnessStatus, ClaudeCodeHarnessStatus, CodexHarnessStatus, CursorHarnessStatus,
+        SetEnabled,
+    },
     Result,
 };
 
@@ -37,6 +40,41 @@ pub async fn set_claude_code_enabled(
         service
             .claude_code_harness()
             .set_enabled(input.enabled)
+            .await?,
+    ))
+}
+
+pub async fn antigravity_status(
+    State(service): State<ControlService>,
+) -> Result<Json<AntigravityHarnessStatus>> {
+    Ok(Json(service.antigravity_harness().status().await?))
+}
+
+pub async fn set_antigravity_enabled(
+    State(service): State<ControlService>,
+    Json(input): Json<SetEnabled>,
+) -> Result<Json<AntigravityHarnessStatus>> {
+    Ok(Json(
+        service
+            .antigravity_harness()
+            .set_enabled(input.enabled)
+            .await?,
+    ))
+}
+
+#[derive(serde::Deserialize)]
+pub struct SetAntigravityModels {
+    pub selected_models: Vec<String>,
+}
+
+pub async fn set_antigravity_models(
+    State(service): State<ControlService>,
+    Json(input): Json<SetAntigravityModels>,
+) -> Result<Json<AntigravityHarnessStatus>> {
+    Ok(Json(
+        service
+            .antigravity_harness()
+            .set_models(input.selected_models)
             .await?,
     ))
 }

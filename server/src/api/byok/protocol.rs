@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::http::HeaderMap;
 use base64::Engine;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::{
     model::{
@@ -30,14 +30,57 @@ impl ApiProtocol {
     }
 }
 
-/// Flat tool name offered to the model -> the Responses `(namespace, name)` it stands for.
-pub(super) type NamespacedTools = HashMap<String, (String, String)>;
+/// Maps flat function tool names exposed to upstream models back to Codex Responses items
+/// (namespaced function calls, client-side `tool_search_call`, and freeform `custom_tool_call`).
+#[derive(Clone, Debug, Default)]
+pub(super) struct ResponsesToolMap {
+    pub namespaced: HashMap<String, (String, String)>,
+    pub tool_search_enabled: bool,
+    pub custom_tools: HashSet<String>,
+}
 
 pub(super) struct ParsedRequest {
     pub public_model_id: String,
     pub request: ModelRequest,
     pub stream: bool,
-    pub namespaced_tools: NamespacedTools,
+    pub responses_tools: ResponsesToolMap,
+}
+
+/// True when a Responses request uses Codex tool extensions (`tool_search`, `namespace`,
+/// `custom`, or `defer_loading`) that third-party `/v1/responses` relays cannot parse raw.
+pub(super) fn uses_codex_tool_extensions(body: &Value) -> bool {
+    let tools_have_ext = body
+        .get("tools")
+        .and_then(Value::as_array)
+        .is_some_and(|tools| {
+            tools.iter().any(|tool| {
+                matches!(
+                    tool.get("type").and_then(Value::as_str),
+                    Some("tool_search" | "namespace" | "custom")
+                ) || tool.get("defer_loading").and_then(Value::as_bool) == Some(true)
+            })
+        });
+    if tools_have_ext {
+        return true;
+    }
+    body.get("input")
+        .and_then(Value::as_array)
+        .is_some_and(|items| {
+            items.iter().any(|item| {
+                matches!(
+                    item.get("type").and_then(Value::as_str),
+                    Some(
+                        "tool_search_call"
+                            | "tool_search_output"
+                            | "custom_tool_call"
+                            | "custom_tool_call_output"
+                    )
+                ) || item
+                    .get("namespace")
+                    .and_then(Value::as_str)
+                    .is_some_and(|ns| !ns.is_empty())
+            })
+        })
 }
 
 pub(super) fn parse(protocol: ApiProtocol, body: &Value) -> Result<ParsedRequest> {
@@ -49,7 +92,7 @@ pub(super) fn parse(protocol: ApiProtocol, body: &Value) -> Result<ParsedRequest
     };
     let mut history = Vec::new();
     let mut model = ModelSpec::new(&public_model_id);
-    let mut namespaced_tools = NamespacedTools::new();
+    let mut responses_tools = ResponsesToolMap::default();
     match protocol {
         ApiProtocol::Chat => {
             parse_chat_messages(body.get("messages"), &mut prompt, &mut history)?;
@@ -65,12 +108,16 @@ pub(super) fn parse(protocol: ApiProtocol, body: &Value) -> Result<ParsedRequest
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_owned();
+            // Register declared tools first so top-level tool order stays cache-stable,
+            // then append dynamically discovered tools from `tool_search_output` items.
+            parse_responses_tools(body.get("tools"), &mut prompt, &mut responses_tools)?;
             match body.get("input") {
                 Some(Value::String(text)) => history.push(text_message(0, Role::User, text)),
-                Some(input) => parse_responses_input(input, &mut prompt, &mut history)?,
+                Some(input) => {
+                    parse_responses_input(input, &mut prompt, &mut history, &mut responses_tools)?
+                }
                 None => return Err(Error::Protocol("input is required".into())),
             }
-            parse_responses_tools(body.get("tools"), &mut prompt, &mut namespaced_tools)?;
             model.max_output_tokens = body.get("max_output_tokens").and_then(Value::as_u64);
         }
         ApiProtocol::Messages => {
@@ -95,23 +142,29 @@ pub(super) fn parse(protocol: ApiProtocol, body: &Value) -> Result<ParsedRequest
             history,
         },
         stream,
-        namespaced_tools,
+        responses_tools,
     })
 }
 
 /// Extracts a stable per-session identifier from caller headers or body so multi-turn
-/// external API requests (Claude Code, Codex, OpenAI clients) preserve upstream prefix caching.
+/// external API requests (Claude Code, Codex, Antigravity, OpenAI clients) preserve upstream prefix caching.
 pub(super) fn session_id(headers: &HeaderMap, body: &Value) -> Option<String> {
     let from_body = body
         .get("prompt_cache_key")
         .or_else(|| body.pointer("/metadata/user_id"))
+        .or_else(|| body.get("user"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty());
     if let Some(value) = from_body {
         return Some(value.to_owned());
     }
-    for name in ["x-claude-code-session-id", "session-id", "thread-id"] {
+    for name in [
+        "x-claude-code-session-id",
+        "session-id",
+        "thread-id",
+        "x-goog-ext-525006001-bin",
+    ] {
         if let Some(value) = headers
             .get(name)
             .and_then(|value| value.to_str().ok())
@@ -124,12 +177,15 @@ pub(super) fn session_id(headers: &HeaderMap, body: &Value) -> Option<String> {
     None
 }
 
-/// Reasoning effort and Fast tier a caller picks per request: Chat `reasoning_effort`, Responses
-/// `reasoning.effort`, Messages `output_config.effort` / `thinking`, OpenAI `service_tier: "priority"`,
-/// and Anthropic `speed: "fast"` / `service_tier: "priority"`.
+/// Reasoning effort and Fast tier a caller picks per request: Chat `reasoning_effort` (or
+/// `extra_body.google.thinking_config`), Responses `reasoning.effort`, Messages
+/// `output_config.effort` / `thinking`, OpenAI `service_tier: "priority"`, and Anthropic
+/// `speed: "fast"` / `service_tier: "priority"`.
 fn apply_selected_settings(protocol: ApiProtocol, body: &Value, model: &mut ModelSpec) {
     let effort = match protocol {
-        ApiProtocol::Chat => body.get("reasoning_effort"),
+        ApiProtocol::Chat => body
+            .get("reasoning_effort")
+            .or_else(|| body.pointer("/extra_body/google/thinking_config/thinking_level")),
         ApiProtocol::Responses => body
             .get("reasoning")
             .and_then(|reasoning| reasoning.get("effort")),
@@ -139,12 +195,23 @@ fn apply_selected_settings(protocol: ApiProtocol, body: &Value, model: &mut Mode
     }
     .and_then(Value::as_str)
     .map(str::trim)
-    .filter(|effort| !effort.is_empty() && *effort != "none");
+    .filter(|effort| !effort.is_empty() && !effort.eq_ignore_ascii_case("none"));
     if let Some(effort) = effort {
         model.reasoning = ReasoningSpec {
             enabled: true,
-            effort: Some(effort.to_owned()),
+            effort: Some(effort.to_ascii_lowercase()),
         };
+    }
+    if matches!(protocol, ApiProtocol::Chat) && !model.reasoning.enabled {
+        let include_thoughts = body
+            .pointer("/extra_body/google/thinking_config/include_thoughts")
+            .and_then(Value::as_bool);
+        let budget = body
+            .pointer("/extra_body/google/thinking_config/thinking_budget")
+            .and_then(Value::as_i64);
+        if include_thoughts == Some(true) || budget.is_some_and(|tokens| tokens > 0) {
+            model.reasoning.enabled = true;
+        }
     }
     if matches!(protocol, ApiProtocol::Messages) {
         match body
@@ -216,7 +283,11 @@ fn parse_parts(value: Option<&Value>) -> Result<Vec<ContentPart>> {
             let kind = part.get("type").and_then(Value::as_str).unwrap_or("text");
             match kind {
                 "text" | "input_text" | "output_text" => Ok(ContentPart::Text {
-                    text: required_string(part, "text")?.into(),
+                    text: part
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| Error::Protocol("text is required".into()))?
+                        .into(),
                 }),
                 "image_url" | "input_image" | "image" => {
                     let url = part
@@ -269,17 +340,16 @@ fn parse_chat_messages(
         let role = required_string(message, "role")?;
         match role {
             "system" | "developer" => {
-                if !history.is_empty() {
-                    return Err(Error::Protocol(
-                        "system messages must precede conversation messages".into(),
-                    ));
-                }
                 let text = text_content(message.get("content"))
                     .ok_or_else(|| Error::Protocol("system content must be text".into()))?;
-                if !prompt.instructions.is_empty() {
-                    prompt.instructions.push('\n');
+                if history.is_empty() {
+                    if !prompt.instructions.is_empty() {
+                        prompt.instructions.push('\n');
+                    }
+                    prompt.instructions.push_str(&text);
+                } else if !text.is_empty() {
+                    history.push(text_message(index, Role::User, &text));
                 }
-                prompt.instructions.push_str(&text);
             }
             "user" => history.push(ProjectedMessage {
                 message_id: format!("external:{index}"),
@@ -288,6 +358,12 @@ fn parse_chat_messages(
             }),
             "assistant" => {
                 let text = text_content(message.get("content")).unwrap_or_default();
+                let thinking = message
+                    .get("reasoning_content")
+                    .or_else(|| message.get("reasoning"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
                 let calls = message
                     .get("tool_calls")
                     .and_then(Value::as_array)
@@ -299,12 +375,20 @@ fn parse_chat_messages(
                                 let function = call.get("function").ok_or_else(|| {
                                     Error::Protocol("tool function is required".into())
                                 })?;
-                                let arguments = required_string(function, "arguments")?;
+                                let arguments = function
+                                    .get("arguments")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default();
+                                let arguments = if arguments.trim().is_empty() {
+                                    Value::Object(Default::default())
+                                } else {
+                                    serde_json::from_str(arguments)?
+                                };
                                 Ok(ToolCallContent {
                                     index,
                                     call_id: required_string(call, "id")?.into(),
                                     name: required_string(function, "name")?.into(),
-                                    arguments: serde_json::from_str(arguments)?,
+                                    arguments,
                                 })
                             })
                             .collect::<Result<Vec<_>>>()
@@ -316,47 +400,96 @@ fn parse_chat_messages(
                     role: Role::Assistant,
                     content: ProjectedContent::Assistant {
                         text,
-                        thinking: String::new(),
+                        thinking,
                         replay_state: None,
                         calls,
                     },
                 });
             }
-            "tool" => history.push(ProjectedMessage {
-                message_id: format!("external:{index}"),
-                role: Role::Tool,
-                content: ProjectedContent::ToolResult(ToolResultContent {
-                    call_id: required_string(message, "tool_call_id")?.into(),
-                    name: message
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                        .or_else(|| {
-                            tool_name(
-                                history,
-                                message
-                                    .get("tool_call_id")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or_default(),
-                            )
-                        })
-                        .unwrap_or_else(|| "tool".into()),
-                    content: text_content(message.get("content")).unwrap_or_default(),
-                    is_error: false,
-                    image: None,
-                    provider_parts: Vec::new(),
-                }),
-            }),
+            "tool" => {
+                let content_value = message.get("content");
+                let provider_parts = parse_parts(content_value)
+                    .ok()
+                    .filter(|parts| {
+                        parts
+                            .iter()
+                            .any(|part| matches!(part, ContentPart::Image { .. }))
+                    })
+                    .unwrap_or_default();
+                history.push(ProjectedMessage {
+                    message_id: format!("external:{index}"),
+                    role: Role::Tool,
+                    content: ProjectedContent::ToolResult(ToolResultContent {
+                        call_id: required_string(message, "tool_call_id")?.into(),
+                        name: message
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                            .or_else(|| {
+                                tool_name(
+                                    history,
+                                    message
+                                        .get("tool_call_id")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or_default(),
+                                )
+                            })
+                            .unwrap_or_else(|| "tool".into()),
+                        content: text_content(content_value).unwrap_or_default(),
+                        is_error: false,
+                        image: None,
+                        provider_parts,
+                    }),
+                });
+            }
             _ => return Err(Error::Protocol(format!("unsupported role: {role}"))),
         }
     }
     Ok(())
 }
 
+fn append_assistant_tool_call(
+    history: &mut Vec<ProjectedMessage>,
+    index: usize,
+    call_id: String,
+    name: String,
+    arguments: Value,
+) {
+    if let Some(ProjectedMessage {
+        content: ProjectedContent::Assistant { calls, .. },
+        ..
+    }) = history.last_mut()
+    {
+        calls.push(ToolCallContent {
+            index: calls.len(),
+            call_id,
+            name,
+            arguments,
+        });
+    } else {
+        history.push(ProjectedMessage {
+            message_id: format!("external:{index}"),
+            role: Role::Assistant,
+            content: ProjectedContent::Assistant {
+                text: String::new(),
+                thinking: String::new(),
+                replay_state: None,
+                calls: vec![ToolCallContent {
+                    index: 0,
+                    call_id,
+                    name,
+                    arguments,
+                }],
+            },
+        });
+    }
+}
+
 fn parse_responses_input(
     value: &Value,
     prompt: &mut PromptSpec,
     history: &mut Vec<ProjectedMessage>,
+    responses_tools: &mut ResponsesToolMap,
 ) -> Result<()> {
     let items = value
         .as_array()
@@ -367,7 +500,7 @@ fn parse_responses_input(
             .and_then(Value::as_str)
             .unwrap_or("message")
         {
-            "function_call_output" => {
+            "function_call_output" | "custom_tool_call_output" => {
                 let call_id = required_string(item, "call_id")?;
                 let output = item.get("output");
                 // An array output can carry images, such as a screenshot the tool returned.
@@ -408,35 +541,64 @@ fn parse_responses_input(
                     serde_json::from_str(arguments)?
                 };
                 let call_id = required_string(item, "call_id")?.to_owned();
-                // One model turn is one assistant message: its text, then every call it made.
-                if let Some(ProjectedMessage {
-                    content: ProjectedContent::Assistant { calls, .. },
-                    ..
-                }) = history.last_mut()
-                {
-                    calls.push(ToolCallContent {
-                        index: calls.len(),
-                        call_id,
-                        name,
-                        arguments,
-                    });
+                append_assistant_tool_call(history, index, call_id, name, arguments);
+            }
+            "tool_search_call" => {
+                let call_id = required_string(item, "call_id")?.to_owned();
+                let arguments = match item.get("arguments") {
+                    Some(Value::String(text)) if !text.trim().is_empty() => {
+                        serde_json::from_str(text)
+                            .unwrap_or_else(|_| Value::Object(Default::default()))
+                    }
+                    Some(Value::Object(_)) => item["arguments"].clone(),
+                    _ => Value::Object(Default::default()),
+                };
+                append_assistant_tool_call(
+                    history,
+                    index,
+                    call_id,
+                    "tool_search".into(),
+                    arguments,
+                );
+            }
+            "tool_search_output" => {
+                let call_id = required_string(item, "call_id")?;
+                let loaded = match item.get("tools").and_then(Value::as_array) {
+                    Some(tools) => register_responses_tools(tools, false, prompt, responses_tools)?,
+                    None => Vec::new(),
+                };
+                let content = if loaded.is_empty() {
+                    "No matching tools found.".to_owned()
                 } else {
-                    history.push(ProjectedMessage {
-                        message_id: format!("external:{index}"),
-                        role: Role::Assistant,
-                        content: ProjectedContent::Assistant {
-                            text: String::new(),
-                            thinking: String::new(),
-                            replay_state: None,
-                            calls: vec![ToolCallContent {
-                                index: 0,
-                                call_id,
-                                name,
-                                arguments,
-                            }],
-                        },
-                    });
-                }
+                    json!({ "loaded_tools": loaded }).to_string()
+                };
+                history.push(ProjectedMessage {
+                    message_id: format!("external:{index}"),
+                    role: Role::Tool,
+                    content: ProjectedContent::ToolResult(ToolResultContent {
+                        call_id: call_id.into(),
+                        name: "tool_search".into(),
+                        content,
+                        is_error: false,
+                        image: None,
+                        provider_parts: Vec::new(),
+                    }),
+                });
+            }
+            "custom_tool_call" => {
+                let name = required_string(item, "name")?.to_owned();
+                let call_id = required_string(item, "call_id")?.to_owned();
+                let input = item
+                    .get("input")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                append_assistant_tool_call(
+                    history,
+                    index,
+                    call_id,
+                    name,
+                    json!({ "input": input }),
+                );
             }
             "message" => {
                 let role = item.get("role").and_then(Value::as_str).unwrap_or("user");
@@ -632,10 +794,20 @@ fn parse_tools(
     Ok(())
 }
 
+fn push_unique_tool(prompt: &mut PromptSpec, tool: ToolDefinition) {
+    if !prompt
+        .tools
+        .iter()
+        .any(|existing| existing.name == tool.name)
+    {
+        prompt.tools.push(tool);
+    }
+}
+
 fn parse_responses_tools(
     value: Option<&Value>,
     prompt: &mut PromptSpec,
-    namespaced_tools: &mut NamespacedTools,
+    responses_tools: &mut ResponsesToolMap,
 ) -> Result<()> {
     let Some(value) = value else {
         return Ok(());
@@ -643,35 +815,113 @@ fn parse_responses_tools(
     let tools = value
         .as_array()
         .ok_or_else(|| Error::Protocol("tools must be an array".into()))?;
+    register_responses_tools(tools, true, prompt, responses_tools)?;
+    Ok(())
+}
+
+fn register_responses_tools(
+    tools: &[Value],
+    respect_defer_loading: bool,
+    prompt: &mut PromptSpec,
+    responses_tools: &mut ResponsesToolMap,
+) -> Result<Vec<String>> {
+    let mut registered = Vec::new();
     for tool in tools {
+        let deferred = respect_defer_loading
+            && tool.get("defer_loading").and_then(Value::as_bool) == Some(true);
         match tool
             .get("type")
             .and_then(Value::as_str)
             .unwrap_or("function")
         {
             "function" => {
+                if deferred {
+                    continue;
+                }
                 let name = required_string(tool, "name")?.to_owned();
-                prompt.tools.push(tool_definition(tool, name));
+                push_unique_tool(prompt, tool_definition(tool, name.clone()));
+                registered.push(name);
             }
             "namespace" => {
                 let namespace = required_string(tool, "name")?;
                 let nested = tool.get("tools").and_then(Value::as_array);
                 for function in nested.into_iter().flatten() {
+                    if respect_defer_loading
+                        && function.get("defer_loading").and_then(Value::as_bool) == Some(true)
+                    {
+                        continue;
+                    }
                     if function.get("type").and_then(Value::as_str) != Some("function") {
                         continue;
                     }
                     let name = required_string(function, "name")?;
                     let flat = flat_tool_name(namespace, name);
-                    namespaced_tools.insert(flat.clone(), (namespace.to_owned(), name.to_owned()));
-                    prompt.tools.push(tool_definition(function, flat));
+                    responses_tools
+                        .namespaced
+                        .insert(flat.clone(), (namespace.to_owned(), name.to_owned()));
+                    push_unique_tool(prompt, tool_definition(function, flat.clone()));
+                    registered.push(flat);
                 }
             }
-            // Hosted and freeform tools (web_search, custom, ...) have no function
-            // schema that another model could call.
+            "tool_search" => {
+                responses_tools.tool_search_enabled = true;
+                let description = tool
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Search deferred tools by keyword query.")
+                    .to_owned();
+                let parameters = tool.get("parameters").cloned().unwrap_or_else(|| {
+                    json!({
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string", "description": "Search query"},
+                            "limit": {"type": "number", "description": "Maximum tools to return"}
+                        },
+                        "required": ["query"]
+                    })
+                });
+                push_unique_tool(
+                    prompt,
+                    ToolDefinition {
+                        name: "tool_search".into(),
+                        description,
+                        parameters,
+                    },
+                );
+                registered.push("tool_search".into());
+            }
+            "custom" => {
+                if deferred {
+                    continue;
+                }
+                let name = required_string(tool, "name")?.to_owned();
+                responses_tools.custom_tools.insert(name.clone());
+                let description = tool
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                push_unique_tool(
+                    prompt,
+                    ToolDefinition {
+                        name: name.clone(),
+                        description,
+                        parameters: json!({
+                            "type": "object",
+                            "properties": {
+                                "input": {"type": "string", "description": "Raw input for this tool"}
+                            },
+                            "required": ["input"]
+                        }),
+                    },
+                );
+                registered.push(name);
+            }
+            // Hosted tools (web_search, ...) have no local function schema.
             _ => {}
         }
     }
-    Ok(())
+    Ok(registered)
 }
 
 fn tool_definition(function: &Value, name: String) -> ToolDefinition {
@@ -845,5 +1095,82 @@ mod tests {
         });
         let model = parse(ApiProtocol::Chat, &off).unwrap().request.model;
         assert_eq!(model.reasoning, ReasoningSpec::default());
+    }
+
+    #[test]
+    fn responses_tool_search_defers_tools_and_loads_discovered_mcp_tools_from_history() {
+        let body = json!({
+            "model": "m",
+            "tools": [
+                {"type": "function", "name": "exec_command", "parameters": {"type": "object"}},
+                {"type": "function", "name": "hidden_tool", "defer_loading": true, "parameters": {"type": "object"}},
+                {
+                    "type": "tool_search",
+                    "execution": "client",
+                    "description": "Search deferred tools",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"query": {"type": "string"}},
+                        "required": ["query"]
+                    }
+                }
+            ],
+            "input": [
+                {"type": "message", "role": "user", "content": "read 0x1000"},
+                {
+                    "type": "tool_search_call",
+                    "call_id": "call_ts_1",
+                    "execution": "client",
+                    "arguments": {"query": "read memory", "limit": 5}
+                },
+                {
+                    "type": "tool_search_output",
+                    "call_id": "call_ts_1",
+                    "status": "completed",
+                    "tools": [{
+                        "type": "namespace",
+                        "name": "mcp__demo",
+                        "tools": [{
+                            "type": "function",
+                            "name": "read_memory",
+                            "description": "Read memory",
+                            "defer_loading": true,
+                            "parameters": {"type": "object"}
+                        }]
+                    }]
+                }
+            ]
+        });
+        assert!(uses_codex_tool_extensions(&body));
+        let parsed = parse(ApiProtocol::Responses, &body).unwrap();
+        assert!(parsed.responses_tools.tool_search_enabled);
+        let tool_names: Vec<&str> = parsed
+            .request
+            .prompt
+            .tools
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect();
+        assert_eq!(
+            tool_names,
+            vec!["exec_command", "tool_search", "mcp__demo__read_memory"]
+        );
+        assert_eq!(
+            parsed
+                .responses_tools
+                .namespaced
+                .get("mcp__demo__read_memory"),
+            Some(&("mcp__demo".into(), "read_memory".into()))
+        );
+        let ProjectedContent::Assistant { calls, .. } = &parsed.request.history[1].content else {
+            panic!("expected assistant tool_search call");
+        };
+        assert_eq!(calls[0].name, "tool_search");
+        assert_eq!(calls[0].arguments["query"], "read memory");
+        let ProjectedContent::ToolResult(result) = &parsed.request.history[2].content else {
+            panic!("expected tool_search_output tool result");
+        };
+        assert_eq!(result.name, "tool_search");
+        assert!(result.content.contains("mcp__demo__read_memory"));
     }
 }

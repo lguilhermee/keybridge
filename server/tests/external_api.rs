@@ -1331,3 +1331,195 @@ async fn thinking_and_tools_stream_with_contiguous_indices_across_all_three_prot
         10
     );
 }
+
+#[tokio::test]
+async fn responses_bridges_codex_tool_search_roundtrip_and_returns_http_429_on_cooldown() {
+    let (router, protocol, store, _directory) = setup().await;
+    store
+        .set_external_api_settings(ExternalApiSettings {
+            enabled: true,
+            api_key: "secret".into(),
+        })
+        .await
+        .unwrap();
+
+    // Turn 1: model calls `tool_search` -> SSE emits `tool_search_call` with object arguments.
+    protocol.push(vec![
+        ModelEvent::ToolCallStart {
+            index: 0,
+            call_id: "ts_call_1".into(),
+            name: "tool_search".into(),
+        },
+        ModelEvent::ToolCallArgumentsDelta {
+            index: 0,
+            delta: "{\"query\":\"read memory\",\"limit\":5}".into(),
+        },
+        ModelEvent::ToolCallEnd { index: 0 },
+        ModelEvent::Done(FinishReason::ToolUse),
+    ]);
+    let (status, body) = send(
+        router.clone(),
+        "POST",
+        "/byok/v1/responses",
+        Some("secret"),
+        json!({
+            "model": "work/qwen/model",
+            "stream": true,
+            "tools": [
+                {"type": "tool_search", "execution": "client", "description": "Search tools"}
+            ],
+            "input": [{"type": "message", "role": "user", "content": "read 0x1000"}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        !body.contains("response.function_call_arguments.delta"),
+        "tool_search_call must not emit function_call_arguments deltas: {body}"
+    );
+    let done_item = body
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .filter_map(|data| serde_json::from_str::<Value>(data).ok())
+        .find(|event| event["type"] == "response.output_item.done")
+        .unwrap_or_else(|| panic!("no output_item.done: {body}"));
+    assert_eq!(done_item["item"]["type"], "tool_search_call");
+    assert_eq!(done_item["item"]["execution"], "client");
+    assert_eq!(done_item["item"]["call_id"], "ts_call_1");
+    assert_eq!(done_item["item"]["arguments"]["query"], "read memory");
+
+    // Pre-SSE rate-limit / cooldown returns HTTP 429 immediately instead of HTTP 200 + response.failed.
+    protocol.push_error(cursor_server::Error::Provider(
+        "resource_exhausted: Antigravity rate limit reached (retry in 45s)".into(),
+    ));
+    let (status, body) = send(
+        router,
+        "POST",
+        "/byok/v1/responses",
+        Some("secret"),
+        json!({"model": "work/qwen/model", "input": "hello", "stream": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    let err = serde_json::from_str::<Value>(&body).unwrap();
+    assert_eq!(err["error"]["code"], "rate_limit_exceeded");
+}
+
+#[tokio::test]
+async fn chat_completions_supports_antigravity_gateway_features() {
+    let (router, protocol, store, _directory) = setup().await;
+    store
+        .set_external_api_settings(ExternalApiSettings {
+            enabled: true,
+            api_key: "secret".into(),
+        })
+        .await
+        .unwrap();
+
+    protocol.push(vec![
+        ModelEvent::ThinkingDelta("checking tools".into()),
+        ModelEvent::TextDelta("done".into()),
+        ModelEvent::Done(FinishReason::Stop),
+    ]);
+
+    let payload = json!({
+        "model": "work/qwen/model",
+        "stream": true,
+        "extra_body": {
+            "google": {
+                "thinking_config": {
+                    "include_thoughts": true,
+                    "thinking_level": "HIGH"
+                }
+            }
+        },
+        "messages": [
+            {"role": "system", "content": "You are Antigravity."},
+            {"role": "user", "content": [{"type": "text", "text": ""}, {"type": "text", "text": "Inspect"}]},
+            {
+                "role": "assistant",
+                "content": null,
+                "reasoning_content": "Let me call ping.",
+                "tool_calls": [
+                    {"id": "call_1", "type": "function", "function": {"name": "ping", "arguments": ""}}
+                ]
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "call_1",
+                "content": [
+                    {"type": "text", "text": "captured"},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}
+                ]
+            },
+            {"role": "system", "content": "Swarm coordinator update."}
+        ]
+    });
+    let request = Request::builder()
+        .method("POST")
+        .uri("/byok/v1/chat/completions")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, "Bearer secret")
+        .header("X-Goog-Ext-525006001-bin", "stream-abc-123")
+        .body(Body::from(payload.to_string()))
+        .unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let body = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        !body.contains("event: message"),
+        "OpenAI Chat Completions SSE must not emit event: message lines: {body}"
+    );
+    assert!(body.contains("reasoning_content"), "{body}");
+    assert!(body.contains("data: [DONE]"), "{body}");
+
+    let recorded = protocol.requests();
+    assert_eq!(recorded.len(), 1);
+    assert!(recorded[0].model.reasoning.enabled);
+    assert_eq!(recorded[0].model.reasoning.effort.as_deref(), Some("high"));
+    let ProjectedContent::Assistant {
+        thinking, calls, ..
+    } = &recorded[0].history[1].content
+    else {
+        panic!("expected assistant message");
+    };
+    assert_eq!(thinking, "Let me call ping.");
+    assert_eq!(calls[0].arguments, json!({}));
+    let ProjectedContent::ToolResult(result) = &recorded[0].history[2].content else {
+        panic!("expected tool result");
+    };
+    assert_eq!(result.provider_parts.len(), 2);
+
+    // Non-streaming response omits empty tool_calls array and honors `@xhigh` effort variant routing.
+    protocol.push(vec![
+        ModelEvent::TextDelta("plain answer".into()),
+        ModelEvent::Done(FinishReason::Stop),
+    ]);
+    let (status, body) = send(
+        router,
+        "POST",
+        "/byok/v1/chat/completions",
+        Some("secret"),
+        json!({
+            "model": "work/qwen/model@xhigh",
+            "stream": false,
+            "messages": [{"role": "user", "content": "hi"}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let parsed = serde_json::from_str::<Value>(&body).unwrap();
+    assert_eq!(parsed["model"], "work/qwen/model@xhigh");
+    assert!(parsed["choices"][0]["message"].get("tool_calls").is_none());
+    let all = protocol.requests();
+    assert_eq!(all.len(), 2);
+    assert!(all[1].model.reasoning.enabled);
+    assert_eq!(all[1].model.reasoning.effort.as_deref(), Some("xhigh"));
+}

@@ -15,6 +15,7 @@ const PRICING_SETTINGS_KEY: &str = "token_pricing";
 const EXTERNAL_API_SETTINGS_KEY: &str = "external_api";
 const CODEX_TAKEOVER_KEY: &str = "codex_takeover";
 const CLAUDE_CODE_TAKEOVER_KEY: &str = "claude_code_takeover";
+const ANTIGRAVITY_TAKEOVER_KEY: &str = "antigravity_takeover";
 const HEADROOM_SETTINGS_KEY: &str = "headroom";
 
 /// Embedded default system prompts for commit message generation.
@@ -63,6 +64,24 @@ pub struct ClaudeCodeTakeover {
 pub struct ClaudeCodeSelection {
     pub model: Option<serde_json::Value>,
     pub env: std::collections::BTreeMap<String, Option<serde_json::Value>>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct AntigravityTakeover {
+    pub enabled: bool,
+    #[serde(default)]
+    pub previous: Option<AntigravitySelection>,
+    /// Optional explicit list of Keybridge internal model IDs (`model_hash` or
+    /// `provider:...`) to expose in Antigravity's 32-slot gateway catalog.
+    /// When empty, Keybridge auto-selects balanced flagship models across providers.
+    #[serde(default)]
+    pub selected_models: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct AntigravitySelection {
+    pub gateway: Option<serde_json::Value>,
+    pub models: Option<serde_json::Value>,
 }
 
 /// Optional per-model price overrides keyed by the upstream `model_id` seen on
@@ -389,6 +408,35 @@ impl Store {
             "INSERT INTO service_settings(setting_key, value_json, updated_at_ms) VALUES (?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms",
         )
         .bind(CLAUDE_CODE_TAKEOVER_KEY)
+        .bind(value_json)
+        .bind(now_ms())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn antigravity_takeover(&self) -> Result<AntigravityTakeover> {
+        let value = sqlx::query_scalar::<_, String>(
+            "SELECT value_json FROM service_settings WHERE setting_key = ?",
+        )
+        .bind(ANTIGRAVITY_TAKEOVER_KEY)
+        .fetch_optional(&self.pool)
+        .await?;
+        value
+            .map(|value| serde_json::from_str(&value).map_err(Into::into))
+            .unwrap_or_else(|| Ok(AntigravityTakeover::default()))
+    }
+
+    pub(crate) async fn set_antigravity_takeover(
+        &self,
+        takeover: &AntigravityTakeover,
+    ) -> Result<()> {
+        let value_json = serde_json::to_string(takeover)?;
+        let _write = self.writes.lock().await;
+        sqlx::query(
+            "INSERT INTO service_settings(setting_key, value_json, updated_at_ms) VALUES (?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms",
+        )
+        .bind(ANTIGRAVITY_TAKEOVER_KEY)
         .bind(value_json)
         .bind(now_ms())
         .execute(&self.pool)

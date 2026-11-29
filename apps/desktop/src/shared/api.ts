@@ -149,6 +149,18 @@ export interface ClaudeCodeHarnessStatus {
   model: string | null;
 }
 
+export interface AntigravityHarnessStatus {
+  integration: IntegrationState;
+  installed: boolean;
+  config_path: string;
+  configured_models: number;
+  offered_models: number;
+  used_slots: number;
+  max_models: number;
+  selected_models: string[];
+  model: string | null;
+}
+
 export interface PortSettings {
   proxy_port: number;
   service_port: number;
@@ -666,6 +678,9 @@ export const api = {
   setCodexEnabled: (enabled: boolean) => request<CodexHarnessStatus>("/harness/codex/enabled", { method: "PUT", body: JSON.stringify({ enabled }) }),
   claudeCodeHarness: () => request<ClaudeCodeHarnessStatus>("/harness/claude-code/status"),
   setClaudeCodeEnabled: (enabled: boolean) => request<ClaudeCodeHarnessStatus>("/harness/claude-code/enabled", { method: "PUT", body: JSON.stringify({ enabled }) }),
+  antigravityHarness: () => request<AntigravityHarnessStatus>("/harness/antigravity/status"),
+  setAntigravityEnabled: (enabled: boolean) => request<AntigravityHarnessStatus>("/harness/antigravity/enabled", { method: "PUT", body: JSON.stringify({ enabled }) }),
+  setAntigravityModels: (selected_models: string[]) => request<AntigravityHarnessStatus>("/harness/antigravity/models", { method: "PUT", body: JSON.stringify({ selected_models }) }),
   calls: (query: CallQuery = {}) => {
     const params = new URLSearchParams();
     if (query.status) params.set("status", query.status);

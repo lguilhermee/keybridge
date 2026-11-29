@@ -14,7 +14,10 @@ function Write-Log {
 
 $resolvedExe = [System.IO.Path]::GetFullPath($ExePath)
 $releaseDir = Split-Path -Parent $resolvedExe
-$stagedOld = Join-Path $releaseDir 'cursor-byok-desktop.running.exe'
+$stagedOldFiles = @(
+    (Join-Path $releaseDir 'cursor-byok-desktop.running.exe'),
+    (Join-Path $releaseDir 'deps\cursor_byok_desktop.running.exe')
+)
 
 Set-Content -LiteralPath $LogPath -Value '' -Encoding UTF8
 Write-Log "Restart requested for $resolvedExe (delay=${DelaySeconds}s)"
@@ -29,7 +32,9 @@ if (-not (Test-Path -LiteralPath $resolvedExe)) {
 }
 
 $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
-    $_.ProcessName -eq 'cursor-byok-desktop' -or $_.ProcessName -eq 'cursor-byok-desktop.running'
+    $_.ProcessName -eq 'cursor-byok-desktop' -or
+    $_.ProcessName -eq 'cursor_byok_desktop' -or
+    $_.ProcessName -eq 'cursor-byok-desktop.running'
 })
 
 if ($running.Count -gt 0) {
@@ -45,14 +50,18 @@ if ($running.Count -gt 0) {
     $deadline = (Get-Date).AddSeconds(5)
     while ((Get-Date) -lt $deadline) {
         $alive = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
-            $_.ProcessName -eq 'cursor-byok-desktop' -or $_.ProcessName -eq 'cursor-byok-desktop.running'
+            $_.ProcessName -eq 'cursor-byok-desktop' -or
+            $_.ProcessName -eq 'cursor_byok_desktop' -or
+            $_.ProcessName -eq 'cursor-byok-desktop.running'
         })
         if ($alive.Count -eq 0) { break }
         Start-Sleep -Milliseconds 200
     }
 
     $stillAlive = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
-        $_.ProcessName -eq 'cursor-byok-desktop' -or $_.ProcessName -eq 'cursor-byok-desktop.running'
+        $_.ProcessName -eq 'cursor-byok-desktop' -or
+        $_.ProcessName -eq 'cursor_byok_desktop' -or
+        $_.ProcessName -eq 'cursor-byok-desktop.running'
     })
     foreach ($proc in $stillAlive) {
         Write-Log "Force stopping $($proc.ProcessName)#$($proc.Id)"
@@ -62,22 +71,26 @@ if ($running.Count -gt 0) {
     $waitDeadline = (Get-Date).AddSeconds(5)
     while ((Get-Date) -lt $waitDeadline) {
         $alive = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
-            $_.ProcessName -eq 'cursor-byok-desktop' -or $_.ProcessName -eq 'cursor-byok-desktop.running'
+            $_.ProcessName -eq 'cursor-byok-desktop' -or
+            $_.ProcessName -eq 'cursor_byok_desktop' -or
+            $_.ProcessName -eq 'cursor-byok-desktop.running'
         })
         if ($alive.Count -eq 0) { break }
         Start-Sleep -Milliseconds 200
     }
 }
 
-if (Test-Path -LiteralPath $stagedOld) {
-    $rmDeadline = (Get-Date).AddSeconds(5)
-    while ((Test-Path -LiteralPath $stagedOld) -and (Get-Date) -lt $rmDeadline) {
-        try {
-            Remove-Item -LiteralPath $stagedOld -Force -ErrorAction Stop
-            Write-Log "Removed superseded executable: $stagedOld"
-            break
-        } catch {
-            Start-Sleep -Milliseconds 250
+foreach ($stagedOld in $stagedOldFiles) {
+    if (Test-Path -LiteralPath $stagedOld) {
+        $rmDeadline = (Get-Date).AddSeconds(5)
+        while ((Test-Path -LiteralPath $stagedOld) -and (Get-Date) -lt $rmDeadline) {
+            try {
+                Remove-Item -LiteralPath $stagedOld -Force -ErrorAction Stop
+                Write-Log "Removed superseded executable: $stagedOld"
+                break
+            } catch {
+                Start-Sleep -Milliseconds 250
+            }
         }
     }
 }
