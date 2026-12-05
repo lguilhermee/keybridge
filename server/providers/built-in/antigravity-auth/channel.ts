@@ -7,7 +7,7 @@ import type {
   LlmMessage,
   LlmRequest,
 } from "cursor-byok:channel";
-import type { JsonValue, ProviderContext } from "cursor-byok:provider";
+import type { JsonValue, NetworkEventStream, ProviderContext } from "cursor-byok:provider";
 import { HttpError } from "cursor-byok:protocol/openai-chat";
 import {
   ANTIGRAVITY_CLIENT_HEADERS,
@@ -51,6 +51,108 @@ function isQuotaHttpError(error: HttpError): boolean {
     body.includes("model_capacity_exhausted") ||
     body.includes("user rate limit exceeded") ||
     body.includes("too many requests");
+}
+
+/** Waits allowed on one account before failing over, matching gemini-cli's 5s→30s backoff. */
+const RATE_LIMIT_ATTEMPTS = 3;
+const RATE_LIMIT_INITIAL_DELAY_MS = 5_000;
+const RATE_LIMIT_MAX_DELAY_MS = 30_000;
+/** Account cooldown when Google gives no delay: short for throttles, longer for exhausted quota. */
+const THROTTLE_COOLDOWN_MS = 30_000;
+const QUOTA_COOLDOWN_MS = 60_000;
+
+export type RateLimit = { retryable: boolean; retryAfterMs: number | null };
+
+function parseGoogleDuration(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const match = /^\s*([0-9.]+)\s*(ms|s)\s*$/.exec(value);
+  if (!match) return null;
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount)) return null;
+  return Math.round(match[2] === "ms" ? amount : amount * 1000);
+}
+
+/**
+ * Classifies a CloudCode 429 body the way Google's gemini-cli does: QUOTA_EXHAUSTED,
+ * `limit: 0`, and RATE_LIMIT_EXCEEDED without a delay are exhausted quota; a 429 without
+ * details or with a short RetryInfo delay is a temporary throttle worth retrying.
+ */
+export function classifyRateLimit(body: string): RateLimit {
+  let error: Record<string, unknown> | null = null;
+  try {
+    const parsed = JSON.parse(body);
+    if (isPlainObject(parsed) && isPlainObject(parsed.error)) error = parsed.error;
+  } catch {
+    // Non-JSON bodies fall back to text matching below.
+  }
+  const message = typeof error?.message === "string" ? error.message : body;
+  const details = Array.isArray(error?.details) ? error.details.filter(isPlainObject) : [];
+  const typed = (suffix: string) =>
+    details.find((detail) => String(detail["@type"] ?? "").endsWith(suffix));
+  const errorInfo = typed("google.rpc.ErrorInfo");
+  const metadata = isPlainObject(errorInfo?.metadata) ? errorInfo.metadata : {};
+  const reason = typeof errorInfo?.reason === "string" ? errorInfo.reason : null;
+  const retryAfterMs = parseGoogleDuration(typed("google.rpc.RetryInfo")?.retryDelay) ??
+    parseGoogleDuration(metadata.quotaResetDelay) ??
+    parseGoogleDuration(/retry in ([0-9.]+(?:ms|s))/i.exec(message)?.[1]);
+
+  const exhausted = reason === "QUOTA_EXHAUSTED" ||
+    reason === "INSUFFICIENT_G1_CREDITS_BALANCE" ||
+    (reason === "RATE_LIMIT_EXCEEDED" && retryAfterMs === null) ||
+    /limit:\s*0(?!\d|\.\d)/i.test(message);
+  const retryable = !exhausted &&
+    (retryAfterMs === null || retryAfterMs <= RATE_LIMIT_MAX_DELAY_MS);
+  return { retryable, retryAfterMs };
+}
+
+/** Account cooldown for a quota failure: Google's delay when given, else the class default. */
+function rateLimitCooldownMs(body: string): number {
+  const limit = classifyRateLimit(body);
+  return limit.retryAfterMs ?? (limit.retryable ? THROTTLE_COOLDOWN_MS : QUOTA_COOLDOWN_MS);
+}
+
+function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+async function* replayLines(body: string): AsyncGenerator<string> {
+  yield body;
+}
+
+/**
+ * Opens the CloudCode stream, waiting out temporary 429 throttles on the same account
+ * with jittered exponential backoff. Exhausted quota and the final throttle return the
+ * 429 so the host cools this account and fails over.
+ */
+async function openStream(
+  context: ProviderContext,
+  url: string,
+  init: { method: string; headers: Record<string, string>; body: string },
+): Promise<NetworkEventStream> {
+  let backoffMs = RATE_LIMIT_INITIAL_DELAY_MS;
+  for (let attempt = 1;; attempt++) {
+    const response = await context.network.stream(url, init);
+    if (response.status !== 429) return response;
+    const body = await readBody(response.lines);
+    const limit = classifyRateLimit(body);
+    if (!limit.retryable || attempt >= RATE_LIMIT_ATTEMPTS) {
+      return { ...response, lines: replayLines(body) };
+    }
+    const jitter = backoffMs * 0.3 * (Math.random() * 2 - 1);
+    await abortableDelay(limit.retryAfterMs ?? Math.max(0, backoffMs + jitter), context.signal);
+    backoffMs = Math.min(RATE_LIMIT_MAX_DELAY_MS, backoffMs * 2);
+  }
 }
 
 function isThoughtSignatureHttpError(error: HttpError): boolean {
@@ -1017,7 +1119,8 @@ async function streamCloudCode(
     if (hasEmittedAnyChunk) break;
 
     try {
-      const response = await context.network.stream(
+      const response = await openStream(
+        context,
         `${endpoint}/v1internal:streamGenerateContent?alt=sse`,
         {
           method: "POST",
@@ -1143,6 +1246,11 @@ async function streamCloudCode(
         const candidate = candidates?.[0];
         const content = candidate?.content as Record<string, unknown> | undefined;
         const parts = content?.parts as Array<Record<string, unknown>> | undefined;
+        const finishReason = typeof candidate?.finishReason === "string"
+          ? candidate.finishReason
+          : null;
+        const chunkBlocked = blocked !== null ||
+          (finishReason !== null && BLOCKED_FINISH_REASONS.has(finishReason));
 
         if (parts) {
           for (const part of parts) {
@@ -1184,7 +1292,7 @@ async function streamCloudCode(
             const fnCall = part.functionCall as
               | { id?: string; name: string; args: unknown }
               | undefined;
-            if (fnCall) {
+            if (fnCall && !chunkBlocked) {
               hasEmittedAnyChunk = true;
               if (thinkingStarted) {
                 thinkingStarted = false;
@@ -1224,9 +1332,6 @@ async function streamCloudCode(
           }
         }
 
-        const finishReason = typeof candidate?.finishReason === "string"
-          ? candidate.finishReason
-          : null;
         if (finishReason) {
           if (thinkingStarted) {
             thinkingStarted = false;
@@ -1427,7 +1532,7 @@ async function invoke(
         return {
           status: "resource-error",
           message: error.message,
-          patch: quotaExhaustedPatch(data, error.body),
+          patch: quotaExhaustedPatch(data, rateLimitCooldownMs(error.body)),
         };
       }
       if (error.status === 401) {
@@ -1450,7 +1555,11 @@ async function invoke(
     }
     const message = error instanceof Error ? error.message : String(error);
     if (isQuotaError(message)) {
-      return { status: "resource-error", message, patch: quotaExhaustedPatch(data, message) };
+      return {
+        status: "resource-error",
+        message,
+        patch: quotaExhaustedPatch(data, rateLimitCooldownMs(message)),
+      };
     }
     return {
       status: "request-error",

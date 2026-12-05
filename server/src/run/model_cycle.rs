@@ -50,9 +50,9 @@ struct OpenTool {
     ended: bool,
 }
 
-/// `watch_refusals` holds the reply's text back until it is known whether the
-/// model refuses in its own words; a refusing reply then fails the call as a
-/// refusal without being shown.
+/// `watch_refusals` holds reply text and tool calls back until the call
+/// finishes and clears refusal checks; a refusing reply then fails the call as
+/// a refusal without leaking text or partial tool cards to the client.
 pub async fn consume_model_cycle(
     mut stream: ProtocolStream,
     client: &mpsc::Sender<RunEvent>,
@@ -80,7 +80,7 @@ pub async fn consume_model_cycle(
             _ = cancellation.cancelled() => {
                 interrupt_cycle(
                     client,
-                    text_open && !hold.has_held_text(),
+                    text_open && !hold.has_held_events(),
                     thinking_started.take(),
                 );
                 return Err(failure(
@@ -94,7 +94,7 @@ pub async fn consume_model_cycle(
         if cancellation.is_cancelled() {
             interrupt_cycle(
                 client,
-                text_open && !hold.has_held_text(),
+                text_open && !hold.has_held_events(),
                 thinking_started.take(),
             );
             return Err(failure(
@@ -136,7 +136,7 @@ pub async fn consume_model_cycle(
                     Err("protocol emitted duplicate TextStart")
                 } else {
                     text_open = true;
-                    let events = hold.text(RunEvent::TextStart);
+                    let events = hold.push(RunEvent::TextStart);
                     send_all(client, cancellation, events).await
                 }
             }
@@ -145,7 +145,7 @@ pub async fn consume_model_cycle(
                     Err("protocol emitted TextDelta before TextStart")
                 } else {
                     text.push_str(&delta);
-                    let events = hold.text(RunEvent::TextDelta(delta));
+                    let events = hold.push(RunEvent::TextDelta(delta));
                     send_all(client, cancellation, events).await
                 }
             }
@@ -154,7 +154,7 @@ pub async fn consume_model_cycle(
                     Err("protocol emitted TextEnd before TextStart")
                 } else {
                     text_open = false;
-                    let events = hold.text(RunEvent::TextEnd);
+                    let events = hold.push(RunEvent::TextEnd);
                     send_all(client, cancellation, events).await
                 }
             }
@@ -221,10 +221,11 @@ pub async fn consume_model_cycle(
                             },
                             ended: false,
                         });
-                        // The tool round needs the text now, but a notice can
-                        // arrive in the same answer, so the watch stays armed.
-                        let mut events = hold.flush();
-                        events.push(RunEvent::ToolCallStart {
+                        // Hold tool calls alongside text while watching for a
+                        // refusal: a safety finish reason or refusal notice can
+                        // arrive after tool calls start, and leaking a partial
+                        // tool call forces Cursor to show a failed tool card.
+                        let events = hold.push(RunEvent::ToolCallStart {
                             index,
                             call_id,
                             name,
@@ -237,12 +238,8 @@ pub async fn consume_model_cycle(
             ModelEvent::ToolCallArgumentsDelta { index, delta } => match tools.get_mut(&index) {
                 Some(tool) if !tool.ended => {
                     tool.call.arguments_text.push_str(&delta);
-                    send(
-                        client,
-                        cancellation,
-                        RunEvent::ToolCallArgumentsDelta { index, delta },
-                    )
-                    .await
+                    let events = hold.push(RunEvent::ToolCallArgumentsDelta { index, delta });
+                    send_all(client, cancellation, events).await
                 }
                 Some(_) => Err("protocol emitted tool arguments after ToolCallEnd"),
                 None => Err("protocol emitted tool arguments for an unknown index"),
@@ -274,7 +271,8 @@ pub async fn consume_model_cycle(
                         }
                     }
                     tool.ended = true;
-                    send(client, cancellation, RunEvent::ToolCallEnd { index }).await
+                    let events = hold.push(RunEvent::ToolCallEnd { index });
+                    send_all(client, cancellation, events).await
                 }
                 Some(_) => Err("protocol emitted duplicate ToolCallEnd"),
                 None => Err("provider ended an unknown tool index"),
@@ -321,7 +319,7 @@ pub async fn consume_model_cycle(
             if cancellation.is_cancelled() {
                 interrupt_cycle(
                     client,
-                    text_open && !hold.has_held_text(),
+                    text_open && !hold.has_held_events(),
                     thinking_started.take(),
                 );
                 return Err(failure(
@@ -352,7 +350,8 @@ pub async fn consume_model_cycle(
         .into_values()
         .map(|tool| tool.call)
         .collect::<Vec<_>>();
-    // Text already sent stays on screen; the refused answer is never saved.
+    // When watched, nothing held has reached the client yet; when unwatched,
+    // text already sent stays on screen and the refused answer is never saved.
     if let FinishReason::Refusal(refusal) = &finish_reason {
         return Err(failure(
             RunFailure::Refusal(refusal.to_string()),
@@ -361,9 +360,8 @@ pub async fn consume_model_cycle(
             usage,
         ));
     }
-    // The reply refused in its own words; none of it was shown. Included texts
-    // usually arrive with a tool call, so a flushed answer is judged the same
-    // way. `Length` is judged too: a truncated refusal is still a refusal.
+    // The reply refused in its own words; none of its text or tool calls were
+    // shown. `Length` is judged too: a truncated refusal is still a refusal.
     if matches!(
         finish_reason,
         FinishReason::Stop | FinishReason::ToolUse | FinishReason::Length
@@ -373,14 +371,6 @@ pub async fn consume_model_cycle(
     {
         return Err(failure(
             RunFailure::Refusal("declined the request in its reply".into()),
-            text,
-            reasoning,
-            usage,
-        ));
-    }
-    if send_all(client, cancellation, hold.flush()).await.is_err() {
-        return Err(failure(
-            RunFailure::Client("client event channel closed".into()),
             text,
             reasoning,
             usage,
@@ -411,6 +401,14 @@ pub async fn consume_model_cycle(
             usage,
         )
     })?;
+    if send_all(client, cancellation, hold.flush()).await.is_err() {
+        return Err(failure(
+            RunFailure::Client("client event channel closed".into()),
+            text,
+            reasoning,
+            usage,
+        ));
+    }
     Ok(ModelCycleResult {
         model_call_id,
         text,
@@ -789,10 +787,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_notice_with_a_tool_call_is_a_refusal_even_after_the_flush() {
-        // 62 of 62 real Gemini notices carry a tool call, so a tool call must
-        // not end the watch. The text is flushed for the tool round, but the
-        // call still fails as a refusal so the answer is not committed.
+    async fn a_notice_with_a_tool_call_is_a_refusal_without_leaking_text_or_tools() {
+        // 62 of 62 real Gemini notices carry a tool call, so neither text nor
+        // tool-call events are emitted until the answer clears refusal checks.
         let notice = "Cannot continue developing, testing, or migrating anti-cheat bypass.";
         let stream = Box::pin(tokio_stream::iter(vec![
             Ok(ModelEvent::Start {
@@ -817,13 +814,48 @@ mod tests {
 
         assert_eq!(failure.kind, FailureKind::Refusal);
         assert_eq!(failure.partial_text, notice);
-        assert!(matches!(receiver.try_recv(), Ok(RunEvent::TextStart)));
-        assert!(matches!(receiver.try_recv(), Ok(RunEvent::TextDelta(_))));
-        assert!(matches!(receiver.try_recv(), Ok(RunEvent::TextEnd)));
-        assert!(matches!(
-            receiver.try_recv(),
-            Ok(RunEvent::ToolCallStart { .. })
-        ));
+        assert!(
+            receiver.try_recv().is_err(),
+            "refused text and tool calls must not reach the client"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_safety_refusal_after_a_tool_call_does_not_leak_tool_events() {
+        let stream = Box::pin(tokio_stream::iter(vec![
+            Ok(ModelEvent::Start {
+                model_call_id: "reply".into(),
+            }),
+            Ok(ModelEvent::ToolCallStart {
+                index: 0,
+                call_id: "write-call".into(),
+                name: "Write".into(),
+            }),
+            Ok(ModelEvent::ToolCallArgumentsDelta {
+                index: 0,
+                delta: r#"{"path":"a.h","contents":"#.into(),
+            }),
+            Ok(ModelEvent::ToolCallArgumentsDelta {
+                index: 0,
+                delta: r##""#pragma once"}"##.into(),
+            }),
+            Ok(ModelEvent::ToolCallEnd { index: 0 }),
+            Ok(ModelEvent::Done(FinishReason::Refusal(Refusal {
+                category: Some("safety".into()),
+                explanation: None,
+            }))),
+        ]));
+        let (sender, mut receiver) = mpsc::channel(16);
+
+        let failure = consume_model_cycle(stream, &sender, &CancellationToken::new(), true)
+            .await
+            .unwrap_err();
+
+        assert_eq!(failure.kind, FailureKind::Refusal);
+        assert!(
+            receiver.try_recv().is_err(),
+            "tool call before a safety refusal must not reach the client"
+        );
     }
 
     #[tokio::test]
@@ -859,6 +891,10 @@ mod tests {
             receiver.try_recv(),
             Ok(RunEvent::ToolCallStart { index: 0, .. })
         ));
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(RunEvent::ToolCallEnd { index: 0 })
+        ));
     }
 
     #[tokio::test]
@@ -887,13 +923,10 @@ mod tests {
             .unwrap_err();
 
         assert_eq!(failure.kind, FailureKind::Refusal);
-        assert!(matches!(receiver.try_recv(), Ok(RunEvent::TextStart)));
-        assert!(matches!(receiver.try_recv(), Ok(RunEvent::TextDelta(_))));
-        assert!(matches!(receiver.try_recv(), Ok(RunEvent::TextEnd)));
-        assert!(matches!(
-            receiver.try_recv(),
-            Ok(RunEvent::ToolCallStart { .. })
-        ));
+        assert!(
+            receiver.try_recv().is_err(),
+            "refused text and tool calls must not reach the client"
+        );
     }
 
     #[tokio::test]

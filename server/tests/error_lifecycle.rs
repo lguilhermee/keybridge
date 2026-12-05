@@ -858,7 +858,7 @@ async fn refusal_switch_drops_notice_and_reattributes_checkpoint() {
 
     let mut seqno = 1;
     let mut deltas = Vec::<(bool, String)>::new();
-    let mut failed_tool_completed = false;
+    let mut saw_refused_tool_event = false;
     let mut checkpoints = Vec::new();
     loop {
         let frame = tokio::time::timeout(std::time::Duration::from_secs(5), output.recv())
@@ -893,11 +893,15 @@ async fn refusal_switch_drops_notice_and_reattributes_checkpoint() {
                     Some(pb::interaction_update::Message::TextDelta(delta)) => {
                         deltas.push((delta.is_server_notice, delta.text));
                     }
+                    Some(pb::interaction_update::Message::PartialToolCall(partial))
+                        if partial.call_id == "refused-tool" =>
+                    {
+                        saw_refused_tool_event = true;
+                    }
                     Some(pb::interaction_update::Message::ToolCallCompleted(completed))
                         if completed.call_id == "refused-tool" =>
                     {
-                        let tool = completed.tool_call.expect("failed tool completion");
-                        failed_tool_completed = tool.completed_at_ms.is_some();
+                        saw_refused_tool_event = true;
                     }
                     _ => {}
                 }
@@ -906,10 +910,19 @@ async fn refusal_switch_drops_notice_and_reattributes_checkpoint() {
         }
     }
 
-    assert!(failed_tool_completed);
+    assert!(
+        !saw_refused_tool_event,
+        "watched refusal must not emit a partial or failed tool card"
+    );
     assert!(
         deltas.iter().all(|(is_notice, _)| !*is_notice),
         "refusal switch must not emit a chat notice"
+    );
+    assert!(
+        deltas
+            .iter()
+            .all(|(_, text)| !text.contains("I cannot help with that.")),
+        "refused text must not reach the client"
     );
     assert!(
         deltas
@@ -920,6 +933,7 @@ async fn refusal_switch_drops_notice_and_reattributes_checkpoint() {
 
     let settled = checkpoints.last().expect("settled checkpoint");
     let mut assistant_steps = Vec::new();
+    let mut tool_steps = 0usize;
     for raw_turn_id in &settled.turns {
         let blob = store
             .get_blob(&BlobId::from_bytes(raw_turn_id).unwrap())
@@ -937,15 +951,23 @@ async fn refusal_switch_drops_notice_and_reattributes_checkpoint() {
                     .unwrap()
                     .unwrap();
                 let step = pb::ConversationStep::decode(step_blob.as_slice()).unwrap();
-                if let Some(pb::conversation_step::Message::AssistantMessage(message)) =
-                    step.message
-                {
-                    assistant_steps.push(message.text);
+                match step.message {
+                    Some(pb::conversation_step::Message::AssistantMessage(message)) => {
+                        assistant_steps.push(message.text);
+                    }
+                    Some(pb::conversation_step::Message::ToolCall(_)) => {
+                        tool_steps += 1;
+                    }
+                    _ => {}
                 }
             }
         }
     }
     assert_eq!(assistant_steps, ["Answer from refusal model."]);
+    assert_eq!(
+        tool_steps, 0,
+        "refused tool call must not persist in checkpoint steps"
+    );
 
     let mut root_model_names = Vec::new();
     for raw_root_id in &settled.root_prompt_messages_json {
@@ -981,6 +1003,157 @@ async fn refusal_switch_drops_notice_and_reattributes_checkpoint() {
         staged_wire["content"][0]["providerOptions"]["cursor"]["modelName"],
         "refusal-model"
     );
+}
+
+#[tokio::test]
+async fn refusal_after_write_tool_call_switches_without_failed_compat_card() {
+    let (_directory, store) = fixtures::temp_store().await;
+    store
+        .replace_refusal_fallbacks(&[RefusalFallback {
+            model_id: "test-model".into(),
+            fallback_model_id: "refusal-model".into(),
+        }])
+        .await
+        .unwrap();
+    let protocol = fake_protocol::FakeProtocol::default();
+    protocol.push(vec![
+        ModelEvent::Start {
+            model_call_id: "gemini-attempt".into(),
+        },
+        ModelEvent::ToolCallStart {
+            index: 0,
+            call_id: "blocked-write".into(),
+            name: "Write".into(),
+        },
+        ModelEvent::ToolCallArgumentsDelta {
+            index: 0,
+            delta: r##"{"path":"Header.h","contents":"#pragma once\n"}"##.into(),
+        },
+        ModelEvent::ToolCallEnd { index: 0 },
+        ModelEvent::Done(FinishReason::Refusal(cursor_server::protocol::Refusal {
+            category: Some("safety".into()),
+            explanation: None,
+        })),
+    ]);
+    protocol.push(vec![
+        ModelEvent::Start {
+            model_call_id: "fallback-attempt".into(),
+        },
+        ModelEvent::TextStart,
+        ModelEvent::TextDelta("Completed on fallback model.".into()),
+        ModelEvent::TextEnd,
+        ModelEvent::Done(FinishReason::Stop),
+    ]);
+    let assets = PromptAssets::load(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("prompt/cursor")
+            .as_path(),
+    )
+    .unwrap();
+    let registry = TransportRegistry::new(
+        store.clone(),
+        Arc::new(protocol.clone()),
+        PromptCompiler::new(assets),
+    );
+    let handle = registry
+        .get_or_create("refusal-after-write-request")
+        .await
+        .unwrap();
+    let mut output = handle.subscribe();
+    handle
+        .command(TransportCommand::Append {
+            seqno: 0,
+            message: Box::new(protocol_client_run(
+                "write the header",
+                "write-refusal-user",
+            )),
+        })
+        .await
+        .unwrap();
+
+    let mut seqno = 1;
+    let mut saw_tool_update = false;
+    let mut text = String::new();
+    let mut checkpoints = Vec::new();
+    loop {
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(5), output.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let (flags, payload) = connect::decode_frames(&frame).unwrap().pop().unwrap();
+        if flags & connect::END_STREAM_FLAG != 0 {
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&payload).unwrap(),
+                serde_json::json!({})
+            );
+            break;
+        }
+        let server = pb::AgentServerMessage::decode(payload).unwrap();
+        match server.message {
+            Some(pb::agent_server_message::Message::KvServerMessage(kv)) => {
+                handle
+                    .command(TransportCommand::Append {
+                        seqno,
+                        message: Box::new(kv_ack(kv.id)),
+                    })
+                    .await
+                    .unwrap();
+                seqno += 1;
+            }
+            Some(pb::agent_server_message::Message::ConversationCheckpointUpdate(state)) => {
+                checkpoints.push(state);
+            }
+            Some(pb::agent_server_message::Message::InteractionUpdate(update)) => {
+                match update.message {
+                    Some(pb::interaction_update::Message::TextDelta(delta)) => {
+                        text.push_str(&delta.text);
+                    }
+                    Some(
+                        pb::interaction_update::Message::PartialToolCall(_)
+                        | pb::interaction_update::Message::ToolCallCompleted(_),
+                    ) => {
+                        saw_tool_update = true;
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    assert!(
+        !saw_tool_update,
+        "safety refusal after Write tool call must not emit a partial or failed compat tool card"
+    );
+    assert_eq!(text, "Completed on fallback model.");
+    let settled = checkpoints.last().expect("settled checkpoint");
+    for raw_turn_id in &settled.turns {
+        let blob = store
+            .get_blob(&BlobId::from_bytes(raw_turn_id).unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        let turn = pb::ConversationTurnStructure::decode(blob.as_slice()).unwrap();
+        if let Some(pb::conversation_turn_structure::Turn::AgentConversationTurn(agent_turn)) =
+            turn.turn
+        {
+            for raw_step_id in &agent_turn.steps {
+                let step_blob = store
+                    .get_blob(&BlobId::from_bytes(raw_step_id).unwrap())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let step = pb::ConversationStep::decode(step_blob.as_slice()).unwrap();
+                assert!(
+                    !matches!(
+                        step.message,
+                        Some(pb::conversation_step::Message::ToolCall(_))
+                    ),
+                    "refused Write must not persist as a failed tool step"
+                );
+            }
+        }
+    }
 }
 
 #[tokio::test]

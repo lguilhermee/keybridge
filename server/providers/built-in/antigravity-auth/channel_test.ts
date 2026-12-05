@@ -6,7 +6,13 @@ import type {
 } from "cursor-byok:provider";
 import type { LlmRequest, ModelEvent } from "cursor-byok:channel";
 import type { ResourceSnapshot } from "cursor-byok:resource";
-import { antigravityChannel, antigravitySessionId, isQuotaError, sanitizeSchema } from "./channel.ts";
+import {
+  antigravityChannel,
+  antigravitySessionId,
+  classifyRateLimit,
+  isQuotaError,
+  sanitizeSchema,
+} from "./channel.ts";
 import { antigravityModels, parseAntigravityModels, STATIC_ANTIGRAVITY_MODELS } from "./models.ts";
 
 /** The catalog model Cursor would select for this ID, or a bare model for wire IDs. */
@@ -552,6 +558,119 @@ Deno.test("isQuotaError identifies rate limits and quota exhaustion", () => {
   assert(!isQuotaError("Invalid authorization header"));
 });
 
+/** CloudCode's detail-less throttle, verbatim from production logs. */
+const THROTTLE_BODY =
+  '{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}';
+const QUOTA_EXHAUSTED_BODY = JSON.stringify({
+  error: {
+    code: 429,
+    message: "You have exhausted your capacity on this model.",
+    status: "RESOURCE_EXHAUSTED",
+    details: [{
+      "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+      reason: "QUOTA_EXHAUSTED",
+      domain: "cloudcode-pa.googleapis.com",
+      metadata: { quotaResetDelay: "3h20m0s" },
+    }],
+  },
+});
+
+function retryInfoBody(delay: string): string {
+  return JSON.stringify({
+    error: {
+      code: 429,
+      message: "Rate limited.",
+      status: "RESOURCE_EXHAUSTED",
+      details: [
+        {
+          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+          reason: "RATE_LIMIT_EXCEEDED",
+          domain: "cloudcode-pa.googleapis.com",
+        },
+        { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: delay },
+      ],
+    },
+  });
+}
+
+Deno.test("classifyRateLimit retries throttles and stops on exhausted quota", () => {
+  assertEquals(classifyRateLimit(THROTTLE_BODY), { retryable: true, retryAfterMs: null });
+  assertEquals(classifyRateLimit(retryInfoBody("1.5s")), { retryable: true, retryAfterMs: 1500 });
+  assertEquals(classifyRateLimit(retryInfoBody("900s")), { retryable: false, retryAfterMs: 900_000 });
+  assertEquals(classifyRateLimit(QUOTA_EXHAUSTED_BODY).retryable, false);
+  assertEquals(
+    classifyRateLimit('{"error":{"code":429,"message":"Quota exceeded, limit: 0"}}').retryable,
+    false,
+  );
+  assertEquals(classifyRateLimit("Too Many Requests").retryable, true);
+});
+
+function throttledInvoke(bodies: string[]) {
+  let calls = 0;
+  const events: ModelEvent[] = [];
+  const result = antigravityChannel.invoke(
+    {
+      model: catalogModel("gemini-4-neon"),
+      resource: snapshot({
+        accessToken: "token",
+        refreshToken: null,
+        displayName: "user@example.com",
+        projectId: "project",
+      }),
+      request: request(),
+    },
+    { emit: (event) => events.push(event) },
+    context({
+      stream: () => {
+        const body = bodies[calls++];
+        return body === undefined
+          ? {
+            status: 200,
+            headers: {},
+            lines: sse([
+              'data: {"response":{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}}',
+            ]),
+          }
+          : { status: 429, headers: {}, lines: sse([body]) };
+      },
+    }),
+  );
+  return { result, events, calls: () => calls };
+}
+
+Deno.test("a temporary 429 is retried on the same account before failing over", async () => {
+  const run = throttledInvoke([retryInfoBody("0.01s"), retryInfoBody("0.01s")]);
+  const result = await run.result;
+  assertEquals(result.status, "completed");
+  assertEquals(run.calls(), 3);
+  assert(run.events.some((event) => event.type === "text-delta"));
+});
+
+Deno.test("a 429 that persists through retries cools the account for Google's delay", async () => {
+  const before = Date.now();
+  const run = throttledInvoke([
+    retryInfoBody("0.01s"),
+    retryInfoBody("0.01s"),
+    retryInfoBody("0.02s"),
+  ]);
+  const result = await run.result;
+  assertEquals(result.status, "resource-error");
+  assertEquals(run.calls(), 3);
+  assertEquals(result.patch?.state?.status, "cooling");
+  const retryAtMs = (result.patch?.state as { retryAtMs?: number }).retryAtMs ?? 0;
+  assert(retryAtMs >= before + 5_000 && retryAtMs < before + 30_000);
+});
+
+Deno.test("exhausted quota fails over immediately without retrying", async () => {
+  const before = Date.now();
+  const run = throttledInvoke([QUOTA_EXHAUSTED_BODY]);
+  const result = await run.result;
+  assertEquals(result.status, "resource-error");
+  assertEquals(run.calls(), 1);
+  const retryAtMs = (result.patch?.state as { retryAtMs?: number }).retryAtMs ?? 0;
+  assert(retryAtMs >= before + 60_000);
+});
+
 async function blockedEvents(lines: string[]): Promise<ModelEvent[]> {
   const events: ModelEvent[] = [];
   const result = await antigravityChannel.invoke(
@@ -597,6 +716,15 @@ Deno.test("a policy finish reason finishes the call as a refusal", async () => {
     { type: "text-start" },
     { type: "text-delta", text: "Partial answer" },
     { type: "text-end" },
+    { type: "done", reason: "refusal", category: "safety", explanation: null },
+  ]);
+});
+
+Deno.test("a blocked chunk omits its functionCall before emitting refusal", async () => {
+  const events = await blockedEvents([
+    'data: {"response":{"candidates":[{"content":{"parts":[{"functionCall":{"id":"call_blocked","name":"Write","args":{"path":"a.h","contents":"#pragma once"}}}]},"finishReason":"SAFETY"}]}}',
+  ]);
+  assertEquals(events, [
     { type: "done", reason: "refusal", category: "safety", explanation: null },
   ]);
 });
@@ -755,7 +883,11 @@ Deno.test("a refreshed request is classified by its own failure and keeps fresh 
             return { status: 401, headers: {}, lines: sse(["Unauthorized"]) };
           }
           assertEquals(init?.headers?.authorization, "Bearer fresh-token");
-          return { status, headers: {}, lines: sse([`failure ${status}`]) };
+          return {
+            status,
+            headers: {},
+            lines: sse([status === 429 ? QUOTA_EXHAUSTED_BODY : `failure ${status}`]),
+          };
         },
       }),
     );

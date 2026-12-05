@@ -1767,7 +1767,15 @@ fn quota_tier(private_data: &serde_json::Value, now_ms: i64) -> u8 {
     let mut any_window_active = false;
     let mut min_remaining: Option<f64> = None;
     for key in [
-        "weekly", "daily", "monthly", "rolling", "fiveHour", "claude", "gemini",
+        "weekly",
+        "daily",
+        "monthly",
+        "rolling",
+        "fiveHour",
+        "claude",
+        "gemini",
+        "claudeWeekly",
+        "geminiWeekly",
     ] {
         let Some(window) = quota.get(key).and_then(|value| value.as_object()) else {
             continue;
@@ -1895,6 +1903,32 @@ mod tests {
                 "invalid",
             ]
         );
+    }
+
+    #[test]
+    fn antigravity_weekly_windows_rank_a_nearly_spent_account_last() {
+        let now = 1_000_000;
+        let quota = |gemini_weekly: u8| {
+            serde_json::json!({
+                "quota": {
+                    "gemini": { "remainingPercent": 96, "resetAtMs": now + 3_600_000 },
+                    "geminiWeekly": { "remainingPercent": gemini_weekly, "resetAtMs": now + 86_400_000 },
+                    "claudeWeekly": { "remainingPercent": 98, "resetAtMs": now + 86_400_000 },
+                    "limitReached": false
+                }
+            })
+        };
+        let ranked: Vec<String> = rank_resources(
+            vec![
+                record("weekly-nearly-spent", ResourceState::Ready, quota(6)),
+                record("weekly-healthy", ResourceState::Ready, quota(98)),
+            ],
+            now,
+        )
+        .into_iter()
+        .map(|item| item.id)
+        .collect();
+        assert_eq!(ranked, vec!["weekly-healthy", "weekly-nearly-spent"]);
     }
 
     #[test]

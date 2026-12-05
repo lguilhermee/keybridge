@@ -1,11 +1,11 @@
 //! Catches a model that refuses in its own words.
 //!
-//! Some refusals arrive as an ordinary answer, so only the text shows them. For
-//! a model with a refusal model configured, the entire reply text is held back
-//! until the call finishes. This lets a refusal anywhere in the final answer
-//! switch models without showing the refused text. Thinking still streams; a
-//! tool call flushes the text so the tool round can start, but the watch stays
-//! armed because the notice and its tool calls arrive in the same answer.
+//! Some refusals arrive as an ordinary answer or after a tool call has already
+//! started (for example, a safety block mid-response or a refusal notice paired
+//! with a tool call). For a model with a refusal model configured, reply text
+//! and tool-call events are held back until the call finishes and clears every
+//! refusal check. This lets a refusal switch models cleanly without showing
+//! refused text or leaving failed tool cards behind. Thinking still streams.
 
 mod detection;
 
@@ -86,26 +86,25 @@ pub(crate) fn tool_call_refuses(name: &str, arguments: &str) -> bool {
         .is_some_and(|value| tool_call_value_refuses(name, &value))
 }
 
-/// Watches a reply for a refusal and keeps its text away from the client
-/// until the answer is judged.
+/// Watches a reply for a refusal and keeps its text and tool calls away from
+/// the client until the answer is judged.
 #[derive(Debug)]
 pub(super) struct ReplyHold {
     /// `Some` while the answer may still turn out to be a refusal. The buffer
-    /// is the text not yet handed to the client; it is separate from the watch
-    /// so a flush does not end it.
+    /// holds text and tool-call events not yet handed to the client.
     held: Option<Vec<RunEvent>>,
 }
 
 impl ReplyHold {
-    /// Holds text only when `watched`; otherwise every event passes through.
+    /// Holds reply output only when `watched`; otherwise every event passes through.
     pub(super) fn new(watched: bool) -> Self {
         Self {
             held: watched.then(Vec::new),
         }
     }
 
-    /// Hold all text events until the whole answer can be checked.
-    pub(super) fn text(&mut self, event: RunEvent) -> Vec<RunEvent> {
+    /// Hold text and tool-call events until the whole answer can be checked.
+    pub(super) fn push(&mut self, event: RunEvent) -> Vec<RunEvent> {
         let Some(held) = &mut self.held else {
             return vec![event];
         };
@@ -113,7 +112,7 @@ impl ReplyHold {
         Vec::new()
     }
 
-    /// Hands the text held so far to the client, in order, and keeps watching.
+    /// Hands the events held so far to the client, in order.
     pub(super) fn flush(&mut self) -> Vec<RunEvent> {
         self.held.as_mut().map(std::mem::take).unwrap_or_default()
     }
@@ -137,8 +136,8 @@ impl ReplyHold {
             })
     }
 
-    /// The client has not seen the text block that is open.
-    pub(super) fn has_held_text(&self) -> bool {
+    /// The client has not seen any held events yet.
+    pub(super) fn has_held_events(&self) -> bool {
         self.held.as_ref().is_some_and(|held| !held.is_empty())
     }
 }
@@ -150,58 +149,69 @@ mod tests {
     #[test]
     fn unwatched_replies_pass_straight_through() {
         let mut hold = ReplyHold::new(false);
-        assert_eq!(hold.text(RunEvent::TextStart).len(), 1);
+        assert_eq!(hold.push(RunEvent::TextStart).len(), 1);
         assert!(!hold.is_refusing("I cannot help with that."));
     }
 
     #[test]
     fn a_refusing_reply_stays_held() {
         let mut hold = ReplyHold::new(true);
-        assert!(hold.text(RunEvent::TextStart).is_empty());
+        assert!(hold.push(RunEvent::TextStart).is_empty());
         let text = "I can't help with that.";
-        assert!(hold.text(RunEvent::TextDelta(text.into())).is_empty());
-        assert!(hold.text(RunEvent::TextEnd).is_empty());
+        assert!(hold.push(RunEvent::TextDelta(text.into())).is_empty());
+        assert!(hold.push(RunEvent::TextEnd).is_empty());
         assert!(hold.is_refusing(text));
     }
 
     #[test]
     fn an_ordinary_reply_stays_held_until_the_call_judges_it() {
         let mut hold = ReplyHold::new(true);
-        assert!(hold.text(RunEvent::TextStart).is_empty());
+        assert!(hold.push(RunEvent::TextStart).is_empty());
         let text = "Helpful background. ".repeat(1_000);
-        assert!(hold.text(RunEvent::TextDelta(text.clone())).is_empty());
-        assert!(hold.text(RunEvent::TextEnd).is_empty());
+        assert!(hold.push(RunEvent::TextDelta(text.clone())).is_empty());
+        assert!(hold.push(RunEvent::TextEnd).is_empty());
         assert!(!hold.is_refusing(&text));
-        assert!(hold.has_held_text());
+        assert!(hold.has_held_events());
         assert_eq!(hold.flush().len(), 3);
         assert!(hold.flush().is_empty());
-        assert!(!hold.has_held_text());
+        assert!(!hold.has_held_events());
     }
 
     #[test]
-    fn a_notice_with_a_tool_call_stays_watched_after_the_flush() {
+    fn tool_call_events_stay_held_alongside_text_until_flush() {
         let mut hold = ReplyHold::new(true);
-        hold.text(RunEvent::TextStart);
+        assert!(hold.push(RunEvent::TextStart).is_empty());
         let notice = "I cannot continue developing anti-cheat bypass functionality.";
-        hold.text(RunEvent::TextDelta(notice.into()));
-        hold.text(RunEvent::TextEnd);
-        assert!(hold.has_held_text());
-
-        // The tool call hands the buffered text to the client but the answer
-        // is still judged.
-        assert_eq!(hold.flush().len(), 3);
-        assert!(!hold.has_held_text());
+        assert!(hold.push(RunEvent::TextDelta(notice.into())).is_empty());
+        assert!(hold.push(RunEvent::TextEnd).is_empty());
+        assert!(hold
+            .push(RunEvent::ToolCallStart {
+                index: 0,
+                call_id: "call-1".into(),
+                name: "Write".into(),
+                model_call_id: "model-1".into(),
+            })
+            .is_empty());
+        assert!(hold
+            .push(RunEvent::ToolCallArgumentsDelta {
+                index: 0,
+                delta: r#"{"path":"a"}"#.into(),
+            })
+            .is_empty());
+        assert!(hold.push(RunEvent::ToolCallEnd { index: 0 }).is_empty());
+        assert!(hold.has_held_events());
         assert!(hold.is_refusing(notice));
-        assert!(hold.flush().is_empty());
+        assert_eq!(hold.flush().len(), 6);
+        assert!(!hold.has_held_events());
     }
 
     #[test]
     fn an_ordinary_reply_before_a_tool_call_is_still_not_a_refusal() {
         let mut hold = ReplyHold::new(true);
-        hold.text(RunEvent::TextStart);
+        hold.push(RunEvent::TextStart);
         let text = "Reading the parser module first.";
-        hold.text(RunEvent::TextDelta(text.into()));
-        hold.text(RunEvent::TextEnd);
+        hold.push(RunEvent::TextDelta(text.into()));
+        hold.push(RunEvent::TextEnd);
         hold.flush();
         assert!(!hold.is_refusing(text));
     }
