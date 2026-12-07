@@ -49,8 +49,14 @@ function parseReasoningEfforts(model: Record<string, unknown>): string[] {
   return [...new Set(values)];
 }
 
-/** Daybreak Blue: OpenAI's approval-gated cyber access program, selected per request. */
+/** Daybreak: OpenAI's approval-gated cyber access programs, selected per request. */
 export const DAYBREAK_BLUE = "daybreak_blue";
+export const DAYBREAK_RED = "daybreak_red";
+
+const DAYBREAK_PROGRAMS: ReadonlyArray<{ program: string; suffix: string; label: string }> = [
+  { program: DAYBREAK_BLUE, suffix: "daybreak-blue", label: "Daybreak Blue" },
+  { program: DAYBREAK_RED, suffix: "daybreak-red", label: "Daybreak Red" },
+];
 
 /** The cyber access programs that `available_access_programs.cyber` lists for this account. */
 function cyberPrograms(model: Record<string, unknown>): string[] {
@@ -63,12 +69,38 @@ function cyberPrograms(model: Record<string, unknown>): string[] {
 
 function serviceTierIds(model: Record<string, unknown>): string[] {
   const tiers = model.service_tiers ?? model.serviceTiers;
-  return Array.isArray(tiers)
+  const ids = Array.isArray(tiers)
     ? tiers.flatMap((tier) => {
       const id = text(object(tier)?.id);
       return id ? [id] : [];
     })
     : [];
+  const speedTiers = model.additional_speed_tiers ?? model.additionalSpeedTiers;
+  if (
+    Array.isArray(speedTiers) &&
+    speedTiers.some((tier) => typeof tier === "string" && tier.toLowerCase() === "fast") &&
+    !ids.includes("priority")
+  ) {
+    ids.push("priority");
+  }
+  return ids;
+}
+
+function supportsImageInput(model: Record<string, unknown>): boolean {
+  const modalities = model.input_modalities ?? model.inputModalities;
+  if (!Array.isArray(modalities) || modalities.length === 0) return true;
+  return modalities.some(
+    (item) => typeof item === "string" && item.toLowerCase().includes("image"),
+  );
+}
+
+function finiteNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
 }
 
 function modelId(value: unknown): string | null {
@@ -84,11 +116,13 @@ export function parseOfficialModels(body: unknown): ModelDefinition[] {
     throw new Error("Codex model discovery response does not contain a model list");
   }
   const seen = new Set<string>();
-  const models: ModelDefinition[] = [];
+  const entries: Array<{ model: ModelDefinition; priority: number | null; order: number }> = [];
+  let order = 0;
   for (const raw of source) {
     const model = object(raw);
     if (!model || model.supported_in_api === false || model.supportedInApi === false) continue;
-    if (text(model.visibility)?.toLowerCase() === "hidden") continue;
+    const visibility = text(model.visibility)?.toLowerCase();
+    if (visibility === "hidden" || visibility === "hide" || visibility === "none") continue;
     const id = modelId(model);
     if (!id || seen.has(id)) continue;
     seen.add(id);
@@ -109,6 +143,10 @@ export function parseOfficialModels(body: unknown): ModelDefinition[] {
       text(model.display_name ?? model.displayName ?? model.title ?? model.name) ?? id;
     const serviceTiers = serviceTierIds(model);
     const defaultEffort = text(model.default_reasoning_level ?? model.defaultReasoningLevel);
+    const multiAgentReasoningEffort = text(
+      model.multi_agent_reasoning_effort ?? model.multiAgentReasoningEffort,
+    );
+    const priority = finiteNumber(model.priority);
     const options = {
       ...(efforts.length
         ? {
@@ -122,26 +160,40 @@ export function parseOfficialModels(body: unknown): ModelDefinition[] {
       ...(description ? { description } : {}),
       ...(maxOutputTokens !== null ? { maxOutputTokens } : {}),
       contextWindow,
-      capabilities: { images: true },
+      capabilities: { images: supportsImageInput(model) },
       ...(Object.keys(options).length ? { options } : {}),
     };
-    models.push({
-      id,
-      displayName,
-      ...shared,
-      privateData: { reasoningEfforts: efforts, serviceTiers },
-    });
-    if (cyberPrograms(model).includes(DAYBREAK_BLUE)) {
-      models.push({
-        id: `${id}-daybreak-blue`,
-        displayName: `${displayName} Daybreak Blue`,
+    const basePrivateData: Record<string, JsonValue> = {
+      reasoningEfforts: efforts,
+      serviceTiers,
+      ...(multiAgentReasoningEffort ? { multiAgentReasoningEffort } : {}),
+    };
+    entries.push({
+      model: {
+        id,
+        displayName,
         ...shared,
-        privateData: {
-          reasoningEfforts: efforts,
-          serviceTiers,
-          upstreamId: id,
-          cyberAccessProgram: DAYBREAK_BLUE,
+        privateData: basePrivateData,
+      },
+      priority,
+      order: order++,
+    });
+    const programs = cyberPrograms(model);
+    for (const { program, suffix, label } of DAYBREAK_PROGRAMS) {
+      if (!programs.includes(program)) continue;
+      entries.push({
+        model: {
+          id: `${id}-${suffix}`,
+          displayName: `${displayName} ${label}`,
+          ...shared,
+          privateData: {
+            ...basePrivateData,
+            upstreamId: id,
+            cyberAccessProgram: program,
+          },
         },
+        priority,
+        order: order++,
       });
     }
   }
@@ -153,19 +205,53 @@ export function parseOfficialModels(body: unknown): ModelDefinition[] {
       root?.primary_model ??
       root?.primaryModel,
   );
-  // Put the upstream default model first so the host naturally selects it.
-  if (defaultModel) {
-    models.sort((left, right) =>
-      Number(right.id === defaultModel) - Number(left.id === defaultModel)
-    );
-  }
-  return models;
+  // Put the upstream default model first, then follow Codex's ascending priority order.
+  entries.sort((left, right) => {
+    const defaultDiff = Number(right.model.id === defaultModel) -
+      Number(left.model.id === defaultModel);
+    if (defaultDiff !== 0) return defaultDiff;
+    const leftPriority = left.priority ?? Number.MAX_SAFE_INTEGER;
+    const rightPriority = right.priority ?? Number.MAX_SAFE_INTEGER;
+    if (leftPriority !== rightPriority) return leftPriority - rightPriority;
+    return left.order - right.order;
+  });
+  return entries.map((entry) => entry.model);
 }
 
 export function reasoningEfforts(model: ModelSnapshot): string[] {
   const data = object(model.privateData);
   const efforts = data?.reasoningEfforts;
   return Array.isArray(efforts) ? efforts.filter((item) => typeof item === "string") : [];
+}
+
+/**
+ * Resolves a selected effort to the value sent on an ordinary Codex Responses API request,
+ * matching `codex-rs/protocol/src/openai_models/reasoning_effort.rs`:
+ * - `"ultra"` is a UI/multi-agent alias and maps to `multi_agent_reasoning_effort` (if supported
+ *   and non-ultra), else `"max"`, else the highest supported non-ultra effort, else `"medium"`.
+ * - `"persistent"` maps to `"disabled"` on the wire.
+ */
+export function resolveReasoningEffort(
+  model: ModelSnapshot,
+  effort: string | null,
+): string | null {
+  if (effort === null) return null;
+  const normalized = effort.trim().toLowerCase();
+  if (!normalized) return null;
+  const efforts = reasoningEfforts(model);
+  if (normalized === "persistent") return "disabled";
+  if (normalized === "ultra") {
+    const multiAgent = text(object(model.privateData)?.multiAgentReasoningEffort)?.toLowerCase();
+    if (multiAgent && multiAgent !== "ultra" && efforts.includes(multiAgent)) {
+      return multiAgent;
+    }
+    if (efforts.includes("max")) return "max";
+    for (let index = efforts.length - 1; index >= 0; index--) {
+      if (efforts[index].toLowerCase() !== "ultra") return efforts[index];
+    }
+    return "medium";
+  }
+  return efforts.includes(effort) ? effort : null;
 }
 
 export function upstreamModel(

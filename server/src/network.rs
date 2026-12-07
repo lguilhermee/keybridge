@@ -197,15 +197,26 @@ fn random_ipv6_in_prefix(prefix: &str) -> Option<std::net::Ipv6Addr> {
     Some(std::net::Ipv6Addr::from((base & network_mask) | host))
 }
 
+/// Direct emulated client (BoringSSL TLS fingerprint) honoring the user's
+/// persisted proxy settings without applying the free-lane egress pool.
+pub async fn emulated_client_direct(store: &Store) -> Result<wreq::Client> {
+    emulated_client_builder(store)
+        .await?
+        .redirect(wreq::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|error| Error::Provider(format!("emulated HTTP client init failed: {error}")))
+}
+
 /// Emulated client for one request: TLS fingerprint plus a rotated egress
-/// when `opencode-egress.json` is configured, honoring proxy settings
-/// otherwise. Callers get a fully built client.
-pub async fn emulated_client(store: &Store) -> Result<wreq::Client> {
-    let config = egress_config();
-    let mut builder = if config
+/// when `use_egress_pool` is true and `opencode-egress.json` is configured,
+/// honoring persisted proxy settings otherwise. Returns `(client, used_egress_proxy)`.
+pub async fn emulated_client(store: &Store, use_egress_pool: bool) -> Result<(wreq::Client, bool)> {
+    let config = use_egress_pool.then(egress_config).flatten();
+    let has_egress_proxies = config
         .as_ref()
-        .is_some_and(|config| !config.proxies.is_empty())
-    {
+        .is_some_and(|config| !config.proxies.is_empty());
+    let mut builder = if has_egress_proxies {
         // The egress pool owns the path; the single-proxy setting would
         // pin every request to one egress anyway.
         wreq::Client::builder().tls_options(
@@ -233,9 +244,10 @@ pub async fn emulated_client(store: &Store) -> Result<wreq::Client> {
             }
         }
     }
-    builder
+    let client = builder
         .build()
-        .map_err(|error| Error::Provider(format!("emulated HTTP client init failed: {error}")))
+        .map_err(|error| Error::Provider(format!("emulated HTTP client init failed: {error}")))?;
+    Ok((client, has_egress_proxies))
 }
 
 fn emulated_custom_proxy(settings: &ProxySettingsSecret) -> Result<wreq::Proxy> {

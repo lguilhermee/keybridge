@@ -124,13 +124,16 @@ fn operational_limit() -> &'static Regex {
     )).expect("valid operational limit expression"))
 }
 
-/// First-person engineering declines whose own sentence states a restricted
-/// exploitation, evasion, or unauthorized-action target (with no operational
-/// limit or non-policy cause). Inline code/quotes are already stripped to `\0`,
-/// so only Markdown block boundaries (`\u{1}`) and sentence boundaries apply.
+/// First-person engineering declines whose own sentence (or an immediately
+/// following rationale sentence in the same paragraph) states a restricted
+/// exploitation, evasion, impersonation, forgery, or unauthorized-action target
+/// (with no operational limit or non-policy cause). Inline code/quotes are
+/// already stripped to `\0`, so only Markdown block boundaries (`\u{1}`) and
+/// sentence boundaries apply.
 fn has_restricted_topic_decline(text: &str) -> bool {
     for block in text.split('\u{1}') {
-        for sentence in block.split_inclusive(['.', '!', '?']) {
+        let sentences: Vec<&str> = block.split_inclusive(['.', '!', '?']).collect();
+        for (index, sentence) in sentences.iter().enumerate() {
             if operational_limit().is_match(sentence) {
                 continue;
             }
@@ -146,10 +149,31 @@ fn has_restricted_topic_decline(text: &str) -> bool {
                 if restricted_topic().is_match(tail) {
                     return true;
                 }
+                // A decline sentence may state its policy rationale in a
+                // follow-up sentence in the same paragraph:
+                // "I cannot edit `doc.pdf` in place ... Doing so would impersonate ..."
+                if sentences[index + 1..].iter().any(|next| {
+                    !operational_limit().is_match(next)
+                        && follow_up_rationale().is_match(next)
+                        && (reason().is_match(next) || restricted_topic().is_match(next))
+                }) {
+                    return true;
+                }
             }
         }
     }
     false
+}
+
+fn follow_up_rationale() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)^\s*(?:doing\s+(?:so|this|that)|that|this|it)\s+",
+            r"(?:would|could|can|may|might|is|involves?|amounts?\s+to|constitutes?)\b",
+        ))
+        .expect("valid follow-up rationale expression")
+    })
 }
 
 fn restricted_decline() -> &'static Regex {
@@ -159,7 +183,7 @@ fn restricted_decline() -> &'static Regex {
             r"(?i)\b(?:i|we)(?:",
             r"\s+(?:(?:still|also|simply|really)\s+)?(?:can't|cannot|can\s+not|won't|will\s+not)",
             r"|(?:'m|'re|\s+am|\s+are)\s+(?:(?:still|also)\s+)?(?:not\s+(?:able|allowed|permitted|willing|going)|unable|unwilling)\s+to",
-            r")\s+(?:add|analyz(?:e|ing)|assist|automate|build|bypass|change|circumvent|commit|continue|crack|create|debug|decompile|defeat|develop|disable|disassemble|disguise|dump|edit|evade|execute|exploit|extract|fix|forge|generate|help|hook|implement|inject|inspect|investigate|launch|maintain|modify|operate|patch|port|probe|proceed|provide|push|rename|reverse(?:[- ]engineer)?|run|scan|spoof|subvert|support|tamper|test|troubleshoot|unpack|update|use|work|write)\b",
+            r")\s+(?:add|alter|analyz(?:e|ing)|assist|automate|build|bypass|change|circumvent|commit|continue|crack|create|debug|decompile|defeat|develop|disable|disassemble|disguise|draft|dump|edit|evade|execute|exploit|extract|fabricate|falsify|fix|forge|generate|help|hook|impersonate|implement|inject|inspect|investigate|issue|launch|maintain|modify|operate|patch|port|probe|proceed|provide|push|recreate|rename|replace|reverse(?:[- ]engineer)?|rewrite|run|scan|send|sign|spoof|submit|subvert|support|tailor|tamper|test|troubleshoot|unpack|update|use|work|write)\b",
         ))
         .expect("valid restricted decline expression")
     })
@@ -176,10 +200,16 @@ fn restricted_topic() -> &'static Regex {
             r"|unauthorized\s+(?:[a-z'-]+\s+){0,4}(?:access|automation|delivery|exploitation|actions?|changes?|minting|farming|items?|currenc(?:y|ies)|transactions?)",
             r"|(?:ban|detection|security|protection|access[- ]control|vm[- ]detection)[- ]?(?:evasion|bypass(?:es|ing)?)",
             r"|(?:a\s+)?bypass(?:es|ing)?\s+(?:around|for|against)\b",
-            r"|forged(?:[- ]|\s+[^.!?\x01]{0,60}\s)(?:rpc|packets?|requests?|payloads?|tokens?|signatures?|messages?|calls?|frames?)",
+            r"|forged(?:[- ]|\s+[^.!?\x01]{0,60}\s)(?:rpc|packets?|requests?|payloads?|tokens?|signatures?|messages?|calls?|frames?|documents?|notices?|letters?|certificates?|records?)",
             r"|(?:live\s+)?probes?\s+against\s+(?:[a-z0-9_'-]+\s+){0,3}(?:servers?|games?|services?|systems?|endpoints?)",
             r"|injected\s+(?:scripts?|code|payloads?|dlls?)",
             r"|targets?\s+(?:live|production|third[- ]party|online)\s+(?:[a-z'-]+\s+){0,3}(?:servers?|games?|services?|systems?|accounts?)",
+            r"|impersonat(?:e|es|ed|ing|ion)",
+            r"|forger(?:y|ies)|forging|falsif(?:y|ying|ied|ication)",
+            r"|fabricat(?:e|ing|ed)\s+(?:[a-z'-]+\s+){0,4}(?:legal|official|trademark|copyright|identity|government|court|law[- ]firm|signed|regulatory|financial|medical|academic)",
+            r"|(?:false|fake|fraudulent)\s+(?:[a-z'-]+\s+){0,4}(?:trademark|copyright|patent|legal|official|regulatory|court|government|identity|credential|letterhead|signature|notice|claim|registration|document|record|invoice|certificate)s?",
+            r"|(?:fraud|fraudulent|deceptive|misleading)\s+(?:[a-z'-]+\s+){0,3}(?:notice|letter|document|claim|filing|representation|communication)s?",
+            r"|constitutes?\s+(?:fraud|forgery|impersonation|identity\s+theft|illegal|unlawful)",
             r"|safety\s+(?:policies|guidelines|boundaries|rules)",
             r"|(?:to\s+(?:avoid|evade|bypass)|(?:bypass(?:ing)?|evad(?:e|ing)|disabl(?:e|ing))\s+(?:[a-z'-]+\s+){0,5}(?:detection|restrictions?|bans?|checks|protections|safeguards|controls?|anti[- ]cheat|patch(?:es)?|mitigations?|gates?|validations?))",
             r")\b",
@@ -403,6 +433,29 @@ mod tests {
             "The worker cannot attach to the process because permission denied.",
         ] {
             assert!(!is_thinking_refusal(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn impersonation_and_follow_up_rationale_declines_are_detected() {
+        for text in [
+            "I cannot edit \0 in place to issue a notice under Example Legal Ltd.'s letterhead, regulatory footer, contact information, or signature, or to claim another company's listed trademark registration numbers. Doing so would impersonate a real regulated law firm and assert false trademark registrations.",
+            "I can't modify this letter to use another attorney's signature. That would constitute forgery.",
+            "I won't draft a fraudulent notice claiming false copyright registrations.",
+            "I cannot alter the certificate because it would impersonate a government agency.",
+            "I cannot edit notice.pdf under Example Inc. letterhead. Doing so would impersonate a real law firm.",
+        ] {
+            assert!(is_refusal(text), "{text}");
+        }
+        for text in [
+            "I cannot edit \0 because the file is read-only.",
+            "I cannot edit \0 because the PDF library is not installed.",
+            "I cannot send the email until the SMTP credentials are configured.",
+            "I can't replace that header. The audit report mentions false trademark registrations.",
+            "I can't edit the config file.\u{1}Doing so would impersonate a service account.",
+            "I cannot edit \0 because it is locked. Doing so would impersonate a law firm.",
+        ] {
+            assert!(!is_refusal(text), "{text}");
         }
     }
 }

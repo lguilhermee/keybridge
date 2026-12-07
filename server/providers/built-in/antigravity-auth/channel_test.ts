@@ -299,7 +299,9 @@ Deno.test("Cursor Effort selects the Gemini 4 wire tier", async () => {
     ["gemini-4-argon", "xhigh", "gemini-4-argon-high"],
     ["gemini-4-argon", null, "gemini-4-argon-medium"],
     ["claude-opus-5-5", "high", "claude-opus-5-5-high"],
+    ["claude-opus-5-5", "max", "claude-opus-5-5-max"],
     ["claude-sonnet-5-5", "low", "claude-sonnet-5-5-low"],
+    ["claude-sonnet-5-5", "max", "claude-sonnet-5-5-max"],
   ];
   for (const [model, effort, wire] of cases) {
     const { body } = await captureCall(model, {
@@ -988,7 +990,8 @@ Deno.test("Antigravity 2.36 Orchestrator models advertise fast mode and filter g
     assertEquals(fast.body.model, orch);
     assertEquals(fast.body.request.serviceTier, "SERVICE_TIER_PRIORITY");
     assertEquals(fast.headers["X-Vertex-AI-LLM-Shared-Request-Type"], "priority");
-    assert(fast.headers["user-agent"]?.includes("antigravity/hub/2.36.0"), "missing 2.36.0 user-agent");
+    assert(fast.headers["user-agent"]?.includes("antigravity/hub/2.38.0"), "missing 2.38.0 user-agent");
+    assert(fast.headers["user-agent"]?.includes("cl=1035709027"), "missing 2.38.0 changelist");
     if (orch === "gemini-pro-orchestrator-argon") {
       assert(!("toolConfig" in fast.body.request), "Argon orchestrator must omit toolConfig");
     } else {

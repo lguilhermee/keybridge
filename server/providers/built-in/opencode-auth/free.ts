@@ -16,24 +16,27 @@ import {
   HttpError as ResponsesHttpError,
   streamOpenAiResponses,
 } from "cursor-byok:protocol/openai-responses";
-import { type Lane, laneForModel } from "./models.ts";
+import {
+  type CatalogEntry,
+  clampEffortToSupported,
+  type Lane,
+  modelDefinition,
+  parseOpenCodeCatalog,
+} from "./models.ts";
+import { OPENCODE_CLIENT, OPENCODE_UA } from "./resources.ts";
 
 /**
- * OpenCode anonymous free lane (/inference/v1), a port of 9router's opencode provider:
- * `Authorization: Bearer public` + the v2 CLI fingerprint. Upstream has three gates:
+ * OpenCode anonymous free lane (/inference/openai/v1):
+ * `Authorization: Bearer public` + the v2.4.5 CLI fingerprint. Upstream has three gates:
  * 1. The cipher-list hash of the TLS ClientHello (orchestrated by the host, see manifest tlsEmulation);
  * 2. Session headers: x-opencode-session and three others must carry a time-encoded ses_ prefix
  *    (digest-derived ids get rejected once upstream decodes them);
  * 3. Request body: stream:true, the <env> marker in the system prompt, the read/shell fingerprint tools
- *    (definitions must match verbatim), and multi-turn assistant messages need reasoning_content.
+ *    (definitions match OpenCode v2.4.5 verbatim), and multi-turn assistant messages need reasoning_content.
  */
-const INFERENCE_CHAT_URL = "https://opencode.ai/inference/v1/chat/completions";
-const INFERENCE_RESPONSES_URL = "https://opencode.ai/inference/v1/responses";
-const FREE_MODELS_URL = "https://opencode.ai/zen/v1/models";
-
-const OPENCODE_UA = "opencode/latest/2.0.26/cli";
-const OPENCODE_CLIENT = "cli";
-const MAX_TOOL_NAME_LEN = 128;
+const INFERENCE_CHAT_URL = "https://opencode.ai/inference/openai/v1/chat/completions";
+const INFERENCE_RESPONSES_URL = "https://opencode.ai/inference/openai/v1/responses";
+const FREE_MODELS_URL = "https://opencode.ai/inference/v1/models";
 
 const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 const SESSION_PREFIX_MASK = (1n << 48n) - 1n;
@@ -89,12 +92,12 @@ export function sessionFor(cacheKey: string | null): string {
   return session;
 }
 
-/** v2.0.26 CLI verbatim definition; upstream compares description+parameters, so it must not be rewritten. */
+/** v2.4.5 CLI verbatim definition; upstream compares description+parameters, so it must not be rewritten. */
 const FINGERPRINT_TOOL_DEFINITIONS: Record<string, { description: string; parameters: JsonValue }> =
   {
     read: {
       description:
-        "Read the contents of a file or directory. Supports text files, images, and PDFs. Images and PDFs are presented directly to the model. Each text line is prefixed by its 1-based line number as <line>: <content>. The prefix is for reference and is not part of the file content. Directory entries are returned one per line. Use offset and limit to read large files or directories in sections. Prefer one larger read over many small slices, and use grep to find specific content in large files.",
+        "Read the contents of a file or directory. Supports text files, images, and PDFs. Each text line is prefixed by its 1-based line number as <line>: <content>. The prefix is for reference and is not part of the file content. Directory entries are returned one per line. Use offset and limit to read large files or directories in sections. Prefer one larger read over many small slices, and use grep to find specific content in large files.",
       parameters: {
         type: "object",
         properties: {
@@ -117,7 +120,7 @@ const FINGERPRINT_TOOL_DEFINITIONS: Record<string, { description: string; parame
     },
     shell: {
       description:
-        "Execute a shell command and return its output. Commands run on Linux using bash. Quote file paths containing spaces or special characters. Prefer dedicated tools over shell commands when possible. When output is large, the full result is saved to a file and a truncated preview is returned. Rely on automatic truncation unless filtering the output is more useful. Commands accept an optional timeout, background commands have no timeout by default. Background commands return immediately, and you will be notified when they complete.",
+        "Execute a shell command and return its output. Commands run on Linux using bash. Quote file paths containing spaces or special characters. Prefer dedicated tools over shell commands when possible. When output is large, the full result is saved to a file and a truncated preview is returned. Rely on automatic truncation unless filtering the output is more useful. Commands still running after their timeout move to the background. Background commands return immediately, and you will be notified when they complete. The current session ID is available in the OPENCODE_SESSION_ID environment variable.",
       parameters: {
         type: "object",
         properties: {
@@ -131,7 +134,7 @@ const FINGERPRINT_TOOL_DEFINITIONS: Record<string, { description: string; parame
             type: "integer",
             minimum: 0,
             description:
-              "Timeout in milliseconds. Set to 0 to disable the timeout. Defaults to 120000 for foreground commands. Background commands have no timeout by default.",
+              "Optional timeout in milliseconds (default 120000). When it expires, a foreground command moves to the background and a background command is stopped.",
           },
           background: {
             type: "boolean",
@@ -258,7 +261,16 @@ const FREE_LANE_EFFORTS: Record<Lane, string[]> = {
   responses: ["minimal", "low", "medium", "high", "xhigh"],
 };
 
-function laneEffort(effort: string | null, lane: Lane): string | null {
+function laneEffort(
+  effort: string | null,
+  lane: Lane,
+  privateData: JsonValue | undefined,
+): string | null {
+  const data = privateData as Record<string, JsonValue> | null | undefined;
+  if (data && Array.isArray(data.efforts)) {
+    const supported = data.efforts.filter((item): item is string => typeof item === "string");
+    return clampEffortToSupported(effort, supported);
+  }
   if (effort === null) return null;
   const normalized = effort.toLowerCase();
   const chatEnum = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -327,7 +339,7 @@ export const opencodeFreeChannel: ChannelSupport = {
     };
     const fingerprint = applyFingerprint(input.request);
     const wrapped = restoreToolNames(output, fingerprint.renamed);
-    const effort = laneEffort(input.request.reasoning.effort, lane);
+    const effort = laneEffort(input.request.reasoning.effort, lane, input.model.privateData);
     const model = input.model.id.replace(/\([^()]+\)\s*$/, "").trim();
     try {
       if (lane === "responses") {
@@ -369,32 +381,18 @@ export const opencodeFreeChannel: ChannelSupport = {
   },
 };
 
-const FREE_CATALOG_FALLBACK: { id: string; name: string; lane: Lane; images?: boolean }[] = [
-  { id: "big-pickle", name: "Big Pickle", lane: "chat" },
-  { id: "deepseek-v4.1-flash-free", name: "DeepSeek V4.1 Flash Free", lane: "chat" },
-  { id: "glm-5.3-flash-free", name: "GLM 5.3 Flash Free (Vision)", lane: "chat", images: true },
-  { id: "mimo-v2.6-flash-free", name: "MiMo V2.6 Flash Free", lane: "chat" },
-  { id: "nemotron-3.5-lightning-free", name: "Nemotron 3.5 Lightning Free", lane: "chat" },
-  {
-    id: "nemotron-3.5-super-vl-free",
-    name: "Nemotron 3.5 Super VL Free",
-    lane: "chat",
-    images: true,
-  },
-  { id: "beam-free", name: "Beam Free", lane: "chat" },
-  { id: "flint-40b-free", name: "Flint 40B Free", lane: "chat" },
-  { id: "pulse-alpha-free", name: "Pulse Alpha Free", lane: "chat" },
-  { id: "crouton-alpha-free", name: "Crouton Alpha Free", lane: "chat" },
-  {
-    id: "muse-spark-1.3-contributor-free",
-    name: "Muse Spark 1.3 Contributor Free",
-    lane: "responses",
-  },
-  {
-    id: "muse-spark-1.2-contributor-free",
-    name: "Muse Spark 1.2 Contributor Free",
-    lane: "responses",
-  },
+const FREE_CATALOG_FALLBACK: CatalogEntry[] = [
+  { id: "big-pickle", name: "Big Pickle", lane: "chat", contextWindow: 200_000, maxOutputTokens: 32_000, efforts: [] },
+  { id: "deepseek-v4.1-flash-free", name: "DeepSeek V4.1 Flash Free", lane: "chat", images: true, contextWindow: 200_000, maxOutputTokens: 32_000, efforts: ["low", "high", "max"] },
+  { id: "mimo-v2.6-flash-free", name: "MiMo V2.6 Flash Free", lane: "chat", images: true, contextWindow: 200_000, maxOutputTokens: 32_000, efforts: [] },
+  { id: "nemotron-3.5-lightning-free", name: "Nemotron 3.5 Lightning Free", lane: "chat", contextWindow: 262_144, maxOutputTokens: 262_144, efforts: [] },
+  { id: "nemotron-3.5-super-vl-free", name: "Nemotron 3.5 Super VL Free", lane: "chat", images: true, contextWindow: 1_048_576, maxOutputTokens: 131_072, efforts: ["none", "minimal", "low", "medium", "high", "xhigh"] },
+  { id: "flint-40b-free", name: "Flint 40B Free", lane: "chat", contextWindow: 262_144, maxOutputTokens: 65_536, efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "iceman-free", name: "Iceman Free", lane: "chat", contextWindow: 262_144, maxOutputTokens: 131_072, efforts: [] },
+  { id: "hy4-flash-free", name: "Hy4 Flash Free", lane: "chat", images: true, contextWindow: 1_048_576, maxOutputTokens: 65_536, efforts: ["none", "high"] },
+  { id: "seaglass-alpha-free", name: "Seaglass Alpha Free", lane: "chat", contextWindow: 1_048_576, maxOutputTokens: 131_072, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"] },
+  { id: "subq-savant-1.4-free", name: "SubQ Savant 1.4 Free", lane: "responses", images: true, contextWindow: 4_194_304, maxOutputTokens: 4_194_304, efforts: ["low", "high", "max"] },
+  { id: "tinsel-alpha-free", name: "Tinsel Alpha Free", lane: "responses", images: true, contextWindow: 1_048_576, maxOutputTokens: 524_288, efforts: ["max"] },
 ];
 
 /** Free catalog: -free suffix plus big-pickle (a known free model without the suffix). */
@@ -402,44 +400,17 @@ export function isFreeModelId(id: string): boolean {
   return id.endsWith("-free") || id === "big-pickle";
 }
 
-function displayName(id: string): string {
-  const curated = FREE_CATALOG_FALLBACK.find((entry) => entry.id === id);
-  if (curated) return curated.name;
-  return id
-    .split(/[-_]/)
-    .map((part) => (part ? part[0].toUpperCase() + part.slice(1) : part))
-    .join(" ");
-}
-
-function supportsImages(entry: Record<string, unknown>): boolean {
-  const modalities = entry.modalities as Record<string, unknown> | undefined;
-  const input = modalities?.input;
-  if (Array.isArray(input) && input.some((mode) => mode === "image")) return true;
-  const id = typeof entry.id === "string" ? entry.id : "";
-  return /-vl|-vision|vision/i.test(id);
-}
-
 async function fetchFreeCatalog(context: ProviderContext): Promise<ModelDefinition[]> {
   const response = await context.network.fetch(FREE_MODELS_URL, {
     method: "GET",
-    headers: { "x-opencode-client": "desktop", "user-agent": "opencode/1.18.31" },
+    headers: { "x-opencode-client": OPENCODE_CLIENT, "user-agent": OPENCODE_UA },
   });
   if (response.status !== 200) return [];
-  const parsed = JSON.parse(response.body) as Record<string, unknown>;
-  const list = Array.isArray(parsed.data) ? parsed.data : [];
-  return list
-    .map((item) => item as Record<string, unknown>)
-    .filter((item) => typeof item.id === "string" && isFreeModelId(item.id as string))
-    .map((item) => {
-      const id = item.id as string;
-      return {
-        id,
-        displayName: displayName(id),
-        options: { efforts: FREE_LANE_EFFORTS[laneForModel(id)] },
-        privateData: { lane: laneForModel(id) },
-        ...(supportsImages(item) ? { capabilities: { images: true } } : {}),
-      };
-    });
+  return parseOpenCodeCatalog(JSON.parse(response.body), {
+    filter: isFreeModelId,
+    fallbackList: FREE_CATALOG_FALLBACK,
+    defaultEfforts: FREE_LANE_EFFORTS,
+  });
 }
 
 export const freeModels: ModelSupport = {
@@ -450,12 +421,6 @@ export const freeModels: ModelSupport = {
     } catch {
       // Falls back to the fallback list when the catalog endpoint fails.
     }
-    return FREE_CATALOG_FALLBACK.map((entry) => ({
-      id: entry.id,
-      displayName: entry.name,
-      options: { efforts: FREE_LANE_EFFORTS[entry.lane] },
-      privateData: { lane: entry.lane },
-      ...(entry.images ? { capabilities: { images: true } } : {}),
-    }));
+    return FREE_CATALOG_FALLBACK.map((entry) => modelDefinition(entry, FREE_LANE_EFFORTS));
   },
 };

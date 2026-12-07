@@ -5,7 +5,11 @@ import {
   HttpError as ResponsesHttpError,
   streamOpenAiResponses,
 } from "cursor-byok:protocol/openai-responses";
-import { opencodeModels, type Lane } from "./models.ts";
+import {
+  clampEffortToSupported,
+  type Lane,
+  opencodeModels,
+} from "./models.ts";
 import {
   accountData,
   API_BASE,
@@ -48,10 +52,21 @@ function requestLane(privateData: JsonValue | undefined): Lane {
   return data?.lane === "responses" ? "responses" : "chat";
 }
 
-/**
- * Zen's chat lane only accepts three thinking levels: low/high/max; Cursor's aliases
- * (xhigh, minimal, medium, etc.) are clamped into that set; unrecognized values pass through.
- */
+function modelEfforts(privateData: JsonValue | undefined): string[] | null {
+  const data = privateData as Record<string, JsonValue> | null | undefined;
+  if (!data || !Array.isArray(data.efforts)) return null;
+  return data.efforts.filter((item): item is string => typeof item === "string");
+}
+
+function resolveGoEffort(
+  effort: string | null,
+  privateData: JsonValue | undefined,
+  lane: Lane,
+): string | null {
+  const supported = modelEfforts(privateData);
+  if (supported !== null) return clampEffortToSupported(effort, supported);
+  return lane === "chat" ? zenEffort(effort) : effort;
+}
 export function zenEffort(effort: string | null): string | null {
   if (effort === null) return null;
   switch (effort.toLowerCase()) {
@@ -110,16 +125,25 @@ export const opencodeChannel: ChannelSupport = {
     const headers = {
       ...authHeaders(data.apiKey),
       "x-opencode-session": session,
+      "x-opencode-session-id": session,
+      "x-session-affinity": session,
+      "x-session-id": session,
+      "x-opencode-project": "global",
     };
     const redact = (message: string) =>
       message.replaceAll(data.apiKey, "[redacted]");
+    const lane = requestLane(input.model.privateData);
+    const effort = resolveGoEffort(input.request.reasoning.effort, input.model.privateData, lane);
     try {
-      if (requestLane(input.model.privateData) === "responses") {
+      if (lane === "responses") {
         await streamOpenAiResponses(
           {
             url: RESPONSES_URL,
             model: input.model.id,
-            request: input.request,
+            request: {
+              ...input.request,
+              reasoning: { ...input.request.reasoning, effort },
+            },
             headers,
             extraBody: { store: false },
           },
@@ -135,7 +159,7 @@ export const opencodeChannel: ChannelSupport = {
               ...input.request,
               reasoning: {
                 ...input.request.reasoning,
-                effort: zenEffort(input.request.reasoning.effort),
+                effort,
               },
             },
             headers,

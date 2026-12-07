@@ -11,10 +11,12 @@ import type {
 
 export const RESOURCE_TYPE = "opencode-account";
 
-export const API_BASE = "https://opencode.ai/zen/go/v1";
-export const USAGE_URL = `${API_BASE}/usage`;
-export const MODELS_URL = `${API_BASE}/models`;
-export const OPENCODE_UA = "opencode/1.18.31";
+export const GO_BASE = "https://opencode.ai/inference/go/v1";
+export const API_BASE = "https://opencode.ai/inference/go/openai/v1";
+export const USAGE_URL = `${GO_BASE}/usage`;
+export const MODELS_URL = `${GO_BASE}/models`;
+export const OPENCODE_UA = "opencode/latest/2.4.5/cli";
+export const OPENCODE_CLIENT = "cli";
 export const OPENCODE_SESSION_RE = /^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$/;
 
 const RATE_LIMIT_FALLBACK_MS = 60 * 1000;
@@ -95,7 +97,7 @@ export function authHeaders(apiKey: string): Record<string, string> {
   return {
     authorization: `Bearer ${apiKey}`,
     accept: "application/json",
-    "x-opencode-client": "desktop",
+    "x-opencode-client": OPENCODE_CLIENT,
     "user-agent": OPENCODE_UA,
   };
 }

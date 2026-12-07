@@ -17,11 +17,11 @@ export const ANTIGRAVITY_ENDPOINTS = [
 ];
 
 const FETCH_AVAILABLE_MODELS_PATH = "/v1internal:fetchAvailableModels";
-// Google gates newer models by this client version: Antigravity 2.36.0 exposes
+// Google gates newer models by this client version: Antigravity 2.38.0 exposes
 // Gemini 4 Neon/Hydrogen/Carbon/Argon, Orchestrator (Neon/Carbon/Argon),
-// Claude 5.5 (1M), and groupedModels.
+// Claude 5.5 (1M, including Max thinking tier), and groupedModels.
 export const ANTIGRAVITY_USER_AGENT =
-  "antigravity/hub/2.36.0 (aidev_client; os_type=darwin; arch=arm64; cl=1031268331)";
+  "antigravity/hub/2.38.0 (aidev_client; os_type=darwin; arch=arm64; cl=1035709027)";
 
 export const ANTIGRAVITY_CLIENT_HEADERS: Record<string, string> = {};
 
@@ -474,6 +474,12 @@ const STATIC_ANTIGRAVITY_CATALOG: ModelDefinition[] = [
     maxOutputTokens: 128000,
   },
   {
+    id: "claude-opus-5-5-max",
+    displayName: "Claude Opus 5.5 (Max)",
+    capabilities: { images: true },
+    maxOutputTokens: 128000,
+  },
+  {
     id: "claude-sonnet-5-5-low",
     displayName: "Claude Sonnet 5.5 (Low)",
     capabilities: { images: true },
@@ -488,6 +494,12 @@ const STATIC_ANTIGRAVITY_CATALOG: ModelDefinition[] = [
   {
     id: "claude-sonnet-5-5-high",
     displayName: "Claude Sonnet 5.5 (High)",
+    capabilities: { images: true },
+    maxOutputTokens: 128000,
+  },
+  {
+    id: "claude-sonnet-5-5-max",
+    displayName: "Claude Sonnet 5.5 (Max)",
     capabilities: { images: true },
     maxOutputTokens: 128000,
   },

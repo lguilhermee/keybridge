@@ -259,7 +259,7 @@ Deno.test("Provider streams chat SSE with the opencode client headers", async ()
     context({
       stream: async (url, init) => {
         assert(
-          url === "https://opencode.ai/zen/go/v1/chat/completions",
+          url === "https://opencode.ai/inference/go/openai/v1/chat/completions",
           `unexpected URL ${url}`,
         );
         captured = init?.headers ?? null;
@@ -279,12 +279,16 @@ Deno.test("Provider streams chat SSE with the opencode client headers", async ()
   assert(captured !== null, "headers should be captured");
   const headers = captured as unknown as Record<string, string>;
   equal(headers.authorization, "Bearer sk-oc-test-key-1234");
-  equal(headers["x-opencode-client"], "desktop");
-  equal(headers["user-agent"], "opencode/1.18.31");
+  equal(headers["x-opencode-client"], "cli");
+  equal(headers["user-agent"], "opencode/latest/2.4.5/cli");
   assert(
     OPENCODE_SESSION_RE.test(headers["x-opencode-session"]),
     "session header must match ses_ shape",
   );
+  equal(headers["x-opencode-session-id"], headers["x-opencode-session"]);
+  equal(headers["x-session-affinity"], headers["x-opencode-session"]);
+  equal(headers["x-session-id"], headers["x-opencode-session"]);
+  equal(headers["x-opencode-project"], "global");
   equal(events.map((event) => event.type), [
     "text-start",
     "text-delta",
@@ -419,8 +423,8 @@ Deno.test("Present shows the plan and quota windows without the key", () => {
 Deno.test("Auth headers reproduce the official client fingerprint", () => {
   const headers = authHeaders("sk-oc-x");
   equal(headers.authorization, "Bearer sk-oc-x");
-  equal(headers["x-opencode-client"], "desktop");
-  assert(headers["user-agent"].startsWith("opencode/"), "UA must be opencode/*");
+  equal(headers["x-opencode-client"], "cli");
+  equal(headers["user-agent"], "opencode/latest/2.4.5/cli");
 });
 
 Deno.test("Free session id is time-encoded and memoized per conversation", () => {
@@ -522,10 +526,10 @@ Deno.test("Free provider sends the CLI fingerprint on the chat lane", async () =
     }),
   );
   equal(result.status, "completed");
-  equal(capturedUrl, "https://opencode.ai/inference/v1/chat/completions");
+  equal(capturedUrl, "https://opencode.ai/inference/openai/v1/chat/completions");
   const headers = capturedHeaders as unknown as Record<string, string>;
   equal(headers.authorization, "Bearer public");
-  equal(headers["user-agent"], "opencode/latest/2.0.26/cli");
+  equal(headers["user-agent"], "opencode/latest/2.4.5/cli");
   equal(headers["x-opencode-client"], "cli");
   const session = headers["x-opencode-session"];
   assert(OPENCODE_SESSION_RE.test(session), `bad session shape: ${session}`);
@@ -582,7 +586,7 @@ Deno.test("Free provider strips replay state and sets store:false on the respons
     { emit: () => {} },
     context({
       stream: async (url, init) => {
-        equal(url, "https://opencode.ai/inference/v1/responses");
+        equal(url, "https://opencode.ai/inference/openai/v1/responses");
         capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
         return {
           status: 200,
@@ -618,17 +622,26 @@ Deno.test("Free model list keeps only -free ids plus big-pickle", async () => {
   assert(!isFreeModelId("freed-model"), "lookalike suffix must not qualify");
   const ctx = context({
     fetch: async (url) => {
-      assert(url === "https://opencode.ai/zen/v1/models", `unexpected URL ${url}`);
+      assert(url === "https://opencode.ai/inference/v1/models", `unexpected URL ${url}`);
       return {
         status: 200,
         headers: {},
         body: JSON.stringify({
           data: [
-            { id: "big-pickle", modalities: { input: ["text"] } },
-            { id: "nemotron-3.5-super-vl-free", modalities: { input: ["text", "image"] } },
-            { id: "glm-5.3-flash-free" },
-            { id: "glm-5.3-flash" },
-            { id: "muse-spark-1.3-contributor-free" },
+            { id: "big-pickle", type: "chat", modalities: { input: ["text"] } },
+            {
+              id: "nemotron-3.5-super-vl-free",
+              type: "chat",
+              modalities: { input: ["text", "image/jpeg", "image/png"] },
+            },
+            { id: "glm-5.3-flash-free", type: "chat" },
+            { id: "glm-5.3-flash", type: "chat" },
+            { id: "jev-1.13-free", type: "decision", recommended_api: "systemone" },
+            {
+              id: "muse-spark-1.3-contributor-free",
+              type: "chat",
+              recommended_api: "responses",
+            },
           ],
         }),
       };
@@ -679,3 +692,75 @@ Deno.test("Free provider reports quota errors without a resource", async () => {
     "429 must surface a clear free-limit message",
   );
 });
+
+Deno.test("OpenCode v2.4.5 catalog filters non-chat models, parses rich metadata, and routes recommended_api", async () => {
+  const ctx = context({
+    fetch: async (url) => {
+      equal(url, MODELS_URL);
+      return {
+        status: 200,
+        headers: {},
+        body: JSON.stringify({
+          data: [
+            {
+              id: "glm-5.4",
+              name: "GLM 5.4",
+              type: "chat",
+              recommended_api: "chat-completions",
+              modalities: { input: ["text", "image/jpeg", "image/png"] },
+              capabilities: { reasoning: { supported: true, effort: ["low", "high", "max"] } },
+              limit: { context: 1_000_000, output: 131_072 },
+            },
+            {
+              id: "subq-savant-1.4-free",
+              name: "SubQ Savant 1.4 Free",
+              type: "chat",
+              recommended_api: "responses",
+              modalities: { input: ["text", "image/webp"] },
+              capabilities: { reasoning: { supported: true, effort: ["low", "high", "max"] } },
+              limit: { context: 4_194_304, output: 4_194_304 },
+            },
+            {
+              id: "step-5",
+              name: "Step 5",
+              type: "chat",
+              recommended_api: "chat-completions",
+              capabilities: { reasoning: { supported: false } },
+              limit: { context: 1_000_000, output: 65_536 },
+            },
+            { id: "jev-1.14", type: "decision", recommended_api: "systemone" },
+            { id: "text-embedding-3-small", type: "embedding", recommended_api: "embeddings" },
+          ],
+        }),
+      };
+    },
+  });
+  const models = await opencodeModels.list({ resource: resource() }, ctx);
+  equal(models.map((m) => m.id), ["glm-5.4", "subq-savant-1.4-free", "step-5"]);
+  equal(models[0].capabilities, { images: true });
+  equal(models[0].contextWindow, 1_000_000);
+  equal(models[0].maxOutputTokens, 131_072);
+  equal(models[0].options, { efforts: ["low", "high", "max"] });
+  equal((models[1].privateData as { lane: string }).lane, "responses");
+  equal(models[1].capabilities, { images: true });
+  equal(models[2].options, undefined);
+
+  // Models declaring efforts: [] must omit reasoning_effort on the wire.
+  let sentBody: Record<string, unknown> = {};
+  await opencodeChannel.invoke(
+    {
+      model: { id: "step-5", displayName: "Step 5", privateData: { lane: "chat", efforts: [] } },
+      resource: resource(),
+      request: { ...request(), reasoning: { enabled: true, effort: "high" } },
+    },
+    { emit: () => {} },
+    context({
+      stream: async (_url, init) => {
+        sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return { status: 200, headers: {}, lines: lineStream(["data: [DONE]"]) };
+      },
+    }),
+  );
+  assert(!("reasoning_effort" in sentBody), "models without effort support must not send reasoning_effort");
+});
+

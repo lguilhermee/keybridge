@@ -207,6 +207,7 @@ function resolveAntigravityModel(modelId: string): string {
     lower.startsWith("gemini-3.1-pro-") ||
     lower.startsWith("claude-opus-5-5") ||
     lower.startsWith("claude-sonnet-5-5") ||
+    lower.startsWith("claude-opus-4-8") ||
     lower === "gemini-3.8-flash" ||
     lower === "gemini-3.7-flash" ||
     lower === "gemini-3.6-flash" ||

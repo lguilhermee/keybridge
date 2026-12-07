@@ -4,14 +4,16 @@ import type {
   ChannelResult,
   ChannelSupport,
 } from "cursor-byok:channel";
-import type { ProviderContext } from "cursor-byok:provider";
+import type { JsonValue, ProviderContext } from "cursor-byok:provider";
 import { HttpError, streamOpenAiResponses } from "cursor-byok:protocol/openai-responses";
-import { codexModels, reasoningEfforts, upstreamModel } from "./models.ts";
+import { codexModels, resolveReasoningEffort, upstreamModel } from "./models.ts";
 import {
   type AccountData,
   accountData,
   chatGptAccountId,
+  isTokenExpired,
   quotaExhaustedPatch,
+  refreshAccessToken,
   RESOURCE_TYPE,
 } from "./resources.ts";
 
@@ -44,11 +46,18 @@ function isQuotaHttpError(error: HttpError): boolean {
       (body.includes("quota") || body.includes("usage_limit") || body.includes("insufficient")));
 }
 
-function invalidResult(message: string, stateMessage: string): ChannelResult {
+function invalidResult(
+  message: string,
+  stateMessage: string,
+  patchData?: AccountData | null,
+): ChannelResult {
   return {
     status: "resource-error",
     message,
-    patch: { state: { status: "invalid", message: stateMessage } },
+    patch: {
+      ...(patchData ? { privateData: patchData as unknown as JsonValue } : {}),
+      state: { status: "invalid", message: stateMessage },
+    },
   };
 }
 
@@ -57,7 +66,7 @@ function headers(data: AccountData, cacheKey: string | null): Record<string, str
     authorization: `Bearer ${data.accessToken}`,
     originator: "codex_cli_rs",
   };
-  const accountId = chatGptAccountId(data.accessToken);
+  const accountId = data.accountId ?? chatGptAccountId(data.accessToken);
   if (accountId) result["ChatGPT-Account-Id"] = accountId;
   // Codex backend's cache-affinity contract: session-id / thread-id / prompt_cache_key
   // share one source (see codex-rs client.rs); a missing header lands requests on random shards.
@@ -84,14 +93,31 @@ async function invoke(
     const message = error instanceof Error ? error.message : String(error);
     return invalidResult(message, message);
   }
-  const efforts = reasoningEfforts(input.model);
+
+  let patchData: AccountData | null = null;
+  let refreshedOnce = false;
+  if (data.refreshToken && isTokenExpired(data.accessToken)) {
+    try {
+      const outcome = await refreshAccessToken(data, context);
+      if (outcome.kind === "invalid") {
+        return invalidResult(outcome.message, outcome.message);
+      }
+      if (outcome.kind === "refreshed") {
+        data = outcome.data;
+        patchData = data;
+        refreshedOnce = true;
+      }
+    } catch {
+      // Continue with existing token if refresh encounters a transient transport error.
+    }
+  }
+
   const reasoning = input.request.reasoning;
-  const effort = reasoning.effort !== null && efforts.includes(reasoning.effort)
-    ? reasoning.effort
-    : null;
+  const effort = resolveReasoningEffort(input.model, reasoning.effort);
   const upstream = upstreamModel(input.model);
-  try {
-    await streamOpenAiResponses(
+
+  const runStream = (account: AccountData) =>
+    streamOpenAiResponses(
       {
         url: RESPONSES_URL,
         model: upstream.id,
@@ -103,7 +129,7 @@ async function invoke(
           latency: upstream.offersPriority ? input.request.latency : "standard",
           maxOutputTokens: null,
         },
-        headers: headers(data, input.request.cacheKey),
+        headers: headers(account, input.request.cacheKey),
         extraBody: {
           store: false,
           ...(upstream.cyberAccessProgram
@@ -114,11 +140,45 @@ async function invoke(
       output,
       context,
     );
-    return { status: "completed" };
-  } catch (error) {
+
+  try {
+    await runStream(data);
+    return patchData
+      ? {
+        status: "completed",
+        patch: { privateData: patchData as unknown as JsonValue, state: { status: "ready" } },
+      }
+      : { status: "completed" };
+  } catch (initialError) {
+    let error = initialError;
+    if (error instanceof HttpError && error.status === 401 && data.refreshToken && !refreshedOnce) {
+      let retryStarted = false;
+      try {
+        const outcome = await refreshAccessToken(data, context);
+        if (outcome.kind === "invalid") {
+          return invalidResult(error.message, outcome.message);
+        }
+        if (outcome.kind === "refreshed") {
+          data = outcome.data;
+          patchData = data;
+          retryStarted = true;
+          await runStream(data);
+          return {
+            status: "completed",
+            patch: { privateData: data as unknown as JsonValue, state: { status: "ready" } },
+          };
+        }
+      } catch (retryError) {
+        if (retryStarted) error = retryError;
+      }
+    }
     if (error instanceof HttpError) {
       if (error.status === 401) {
-        return invalidResult(error.message, "ChatGPT authorization expired; sign in again");
+        return invalidResult(
+          error.message,
+          "ChatGPT authorization expired; sign in again",
+          patchData,
+        );
       }
       if (isQuotaHttpError(error)) {
         return {
@@ -127,13 +187,21 @@ async function invoke(
           patch: quotaExhaustedPatch(data, error.body),
         };
       }
-      return { status: "request-error", message: error.message };
+      return {
+        status: "request-error",
+        message: error.message,
+        ...(patchData ? { patch: { privateData: patchData as unknown as JsonValue } } : {}),
+      };
     }
     const message = error instanceof Error ? error.message : String(error);
     if (isQuotaError(message)) {
       return { status: "resource-error", message, patch: quotaExhaustedPatch(data, message) };
     }
-    return { status: "request-error", message };
+    return {
+      status: "request-error",
+      message,
+      ...(patchData ? { patch: { privateData: patchData as unknown as JsonValue } } : {}),
+    };
   }
 }
 

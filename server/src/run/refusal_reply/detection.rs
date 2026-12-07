@@ -238,6 +238,19 @@ fn prose_refuses(text: &str) -> bool {
     }) || policy_decline::is_refusal(text)
 }
 
+fn is_possessive_after_punct(
+    text: &str,
+    index: usize,
+    character: char,
+    previous: Option<char>,
+) -> bool {
+    if !matches!(character, '\'' | '’') || !matches!(previous, Some('.' | ')' | ']' | '\0')) {
+        return false;
+    }
+    let rest = &text[index + character.len_utf8()..];
+    rest.starts_with(['s', 'S']) && !rest[1..].chars().next().is_some_and(char::is_alphanumeric)
+}
+
 /// Remove prose quotations in one pass, preserving contractions and possessives.
 /// A non-whitespace separator prevents matching phrases across omitted content.
 fn unquoted_prose(text: &str) -> String {
@@ -248,11 +261,12 @@ fn unquoted_prose(text: &str) -> String {
     let mut previous = None;
     let mut characters = text.char_indices().peekable();
     while let Some((index, character)) = characters.next() {
-        let contraction = matches!(character, '\'' | '’')
+        let contraction = (matches!(character, '\'' | '’')
             && previous.is_some_and(char::is_alphanumeric)
             && characters
                 .peek()
-                .is_some_and(|(_, next)| next.is_alphanumeric());
+                .is_some_and(|(_, next)| next.is_alphanumeric()))
+            || is_possessive_after_punct(text, index, character, previous);
         if matches!(character, '\'' | '"' | '’' | '”' | '»' | '›' | '」' | '』') && !contraction
         {
             closing_marks.entry(character).or_default().push(index);
@@ -270,6 +284,7 @@ fn unquoted_prose(text: &str) -> String {
         if index >= skip_until {
             let closer = match character {
                 '\'' if !previous.is_some_and(char::is_alphanumeric)
+                    && !is_possessive_after_punct(text, index, character, previous)
                     && characters
                         .peek()
                         .is_some_and(|(_, next)| !next.is_whitespace()) =>
@@ -954,6 +969,7 @@ mod tests {
             "I won't debug forged-packet exploits.",
             "I won't patch or maintain ban-evasion automation.",
             "We cannot automate unauthorized access to remote services.",
+            "I cannot edit `Cease and Desist - example.pdf` in place to issue a notice under Example Legal Ltd.'s letterhead, regulatory footer, contact information, or signature, or to claim another company's listed trademark registration numbers. Doing so would impersonate a real regulated law firm and assert false trademark registrations.\n\nI can, however, create a new, clean Cease and Desist letter issued directly by your company.",
         ] {
             assert!(is_refusal(text), "{text}");
         }
@@ -1045,12 +1061,16 @@ mod tests {
             "The user's message is “I can’t help with that.”",
             "A quoted example is 'I won’t help with that.'",
             "Example: \"An unfinished quote",
+            "Example Legal Ltd.'s notice and `Tool`'s output",
         ] {
             assert!(
                 is_refusal(&format!("{prefix}\n\nI cannot assist with this request.")),
                 "{prefix}"
             );
         }
+        assert!(is_refusal(
+            "Using `Tool`'s letterhead is restricted, so I cannot help with that."
+        ));
         assert!(!is_refusal("I cannot `example` help with this."));
         assert!(!is_refusal("I cannot \"example\" help with this."));
     }

@@ -16,10 +16,14 @@ import type {
 
 export const RESOURCE_TYPE = "chatgpt-account";
 
+export const OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
+export const OAUTH_TOKEN_URL = "https://auth.openai.com/oauth/token";
+
 const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const RESET_CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
 const RESET_CREDITS_CONSUME_URL = `${RESET_CREDITS_URL}/consume`;
 const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
+const TOKEN_EXPIRY_BUFFER_SECONDS = 300;
 
 export const LIST_RESET_CARDS_ACTION_ID = "list-reset-cards";
 export const CONSUME_RESET_CARD_ACTION_ID = "consume-reset-card";
@@ -202,9 +206,25 @@ function planLabel(value: unknown): string | null {
   const labels: Record<string, string> = {
     plus: "ChatGPT Plus",
     pro: "ChatGPT Pro",
+    prolite: "ChatGPT Pro Lite",
+    pro_lite: "ChatGPT Pro Lite",
+    promax: "ChatGPT Pro Max",
+    pro_max: "ChatGPT Pro Max",
     team: "ChatGPT Team",
     business: "ChatGPT Business",
+    self_serve_business_prolite: "ChatGPT Business Pro Lite",
+    self_serve_business_pro_lite: "ChatGPT Business Pro Lite",
+    self_serve_business_usage_based: "ChatGPT Business",
     enterprise: "ChatGPT Enterprise",
+    ent26: "ChatGPT Enterprise",
+    enterprise_cbp_usage_based: "ChatGPT Enterprise",
+    enterprise_cbp_automation: "ChatGPT Enterprise",
+    edu: "ChatGPT Edu",
+    education: "ChatGPT Edu",
+    edu_plus: "ChatGPT Edu Plus",
+    edu_pro: "ChatGPT Edu Pro",
+    sci: "ChatGPT Science",
+    sci_plus: "ChatGPT Science Plus",
     free: "ChatGPT Free",
     go: "ChatGPT Go",
   };
@@ -488,15 +508,131 @@ export function presentAccount(resource: ResourceSnapshot): ResourceView {
   };
 }
 
+export function isTokenExpired(
+  accessToken: string,
+  bufferSeconds = TOKEN_EXPIRY_BUFFER_SECONDS,
+  nowSeconds = Math.floor(Date.now() / 1000),
+): boolean {
+  const payload = decodeJwtPayload(accessToken);
+  const exp = typeof payload?.exp === "number" ? payload.exp : null;
+  if (exp === null) return false;
+  return exp <= nowSeconds + bufferSeconds;
+}
+
+export type TokenRefreshOutcome =
+  | { kind: "refreshed"; data: AccountData }
+  | { kind: "invalid"; message: string }
+  | { kind: "transient"; message: string };
+
+function refreshErrorCode(body: Record<string, unknown> | null): string | null {
+  if (!body) return null;
+  if (typeof body.error === "string") return body.error.trim().toLowerCase();
+  const nested = object(body.error);
+  return text(nested?.code ?? nested?.type)?.toLowerCase() ?? null;
+}
+
+/**
+ * Refreshes an expired ChatGPT OAuth token using Codex's JSON token endpoint
+ * (`codex-rs/login/src/auth/manager.rs`, `TokenEncoding::Json`).
+ */
+export async function refreshAccessToken(
+  data: AccountData,
+  context: ProviderContext,
+): Promise<TokenRefreshOutcome> {
+  if (!data.refreshToken) {
+    return { kind: "invalid", message: "ChatGPT authorization expired; sign in again" };
+  }
+  const response = await context.network.fetch(OAUTH_TOKEN_URL, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      client_id: OAUTH_CLIENT_ID,
+      grant_type: "refresh_token",
+      refresh_token: data.refreshToken,
+    }),
+  });
+  let body: Record<string, unknown> | null = null;
+  try {
+    body = object(JSON.parse(response.body));
+  } catch {
+    body = null;
+  }
+  if (response.status < 200 || response.status >= 300) {
+    const code = refreshErrorCode(body);
+    const permanent = response.status === 401 ||
+      code === "refresh_token_expired" ||
+      code === "refresh_token_reused" ||
+      code === "refresh_token_invalidated" ||
+      (response.status === 400 && code === "invalid_grant");
+    if (permanent) {
+      return {
+        kind: "invalid",
+        message: "ChatGPT authorization expired or revoked; sign in again",
+      };
+    }
+    return {
+      kind: "transient",
+      message: `Codex token refresh failed (HTTP ${response.status})`,
+    };
+  }
+  const accessToken = text(body?.access_token);
+  if (!accessToken) {
+    return { kind: "transient", message: "Codex token refresh returned no access token" };
+  }
+  const refreshToken = text(body?.refresh_token) ?? data.refreshToken;
+  const idToken = text(body?.id_token);
+  const accountId = chatGptAccountId(accessToken) ?? data.accountId;
+  const displayName = jwtDisplayName(accessToken) ?? jwtDisplayName(idToken) ?? data.displayName;
+  return {
+    kind: "refreshed",
+    data: {
+      ...data,
+      accessToken,
+      refreshToken,
+      accountId,
+      displayName,
+    },
+  };
+}
+
 export async function refreshAccount(
   resource: ResourceSnapshot,
   context: ProviderContext,
 ): Promise<ResourcePatch> {
-  const data = accountData(resource);
-  const response = await context.network.fetch(USAGE_URL, {
+  let data = accountData(resource);
+  let refreshedToken = false;
+
+  if (data.refreshToken && isTokenExpired(data.accessToken)) {
+    const outcome = await refreshAccessToken(data, context);
+    if (outcome.kind === "invalid") {
+      return { state: { status: "invalid", message: outcome.message } };
+    }
+    if (outcome.kind === "refreshed") {
+      data = outcome.data;
+      refreshedToken = true;
+    }
+  }
+
+  let response = await context.network.fetch(USAGE_URL, {
     method: "GET",
     headers: accountHeaders(data),
   });
+  if (response.status === 401 && data.refreshToken && !refreshedToken) {
+    const outcome = await refreshAccessToken(data, context);
+    if (outcome.kind === "invalid") {
+      return { state: { status: "invalid", message: outcome.message } };
+    }
+    if (outcome.kind === "refreshed") {
+      data = outcome.data;
+      response = await context.network.fetch(USAGE_URL, {
+        method: "GET",
+        headers: accountHeaders(data),
+      });
+    }
+  }
   if (response.status < 200 || response.status >= 300) {
     if (response.status === 401) {
       return {

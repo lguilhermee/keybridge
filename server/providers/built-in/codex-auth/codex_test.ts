@@ -7,7 +7,7 @@ import type {
 import type { LlmRequest, ModelEvent } from "cursor-byok:channel";
 import type { ResourceSnapshot } from "cursor-byok:resource";
 import { codexDeviceOAuth } from "./oauth.ts";
-import { parseOfficialModels } from "./models.ts";
+import { parseOfficialModels, resolveReasoningEffort } from "./models.ts";
 import { buildResponsesBody } from "cursor-byok:protocol/openai-responses";
 import { codexChannel, isQuotaError } from "./channel.ts";
 import {
@@ -19,6 +19,7 @@ import {
   parseCredentialFiles,
   presentAccount,
   quotaState,
+  refreshAccount,
   RESOURCE_TYPE,
 } from "./resources.ts";
 
@@ -728,3 +729,170 @@ Deno.test("invoke maps quota failures to a cooling resource error", async () => 
     "cooling should carry the parsed reset time",
   );
 });
+
+Deno.test("Codex 0.174+ discovery filters hide/none visibility, sorts by priority, and exposes Daybreak Red + speed tiers", () => {
+  const models = parseOfficialModels({
+    models: [
+      {
+        slug: "gpt-later",
+        display_name: "GPT Later",
+        supported_in_api: true,
+        visibility: "list",
+        priority: 10,
+        input_modalities: ["text"],
+        additional_speed_tiers: ["fast"],
+      },
+      {
+        slug: "codex-auto-review",
+        supported_in_api: true,
+        visibility: "hide",
+        priority: 1,
+      },
+      {
+        slug: "gpt-none",
+        supported_in_api: true,
+        visibility: "none",
+        priority: 2,
+      },
+      {
+        slug: "gpt-6.2-sol",
+        display_name: "GPT-6.2-Sol",
+        supported_in_api: true,
+        visibility: "list",
+        priority: 3,
+        supported_reasoning_levels: [
+          { effort: "low" },
+          { effort: "high" },
+          { effort: "xhigh" },
+          { effort: "max" },
+          { effort: "ultra" },
+        ],
+        multi_agent_reasoning_effort: "xhigh",
+        available_access_programs: { cyber: ["standard", "daybreak_blue", "daybreak_red"] },
+      },
+    ],
+  });
+  assertEquals(models.map((m) => m.id), [
+    "gpt-6.2-sol",
+    "gpt-6.2-sol-daybreak-blue",
+    "gpt-6.2-sol-daybreak-red",
+    "gpt-later",
+  ]);
+  assertEquals(models[2].displayName, "GPT-6.2-Sol Daybreak Red");
+  assertEquals(models[2].privateData, {
+    reasoningEfforts: ["low", "high", "xhigh", "max", "ultra"],
+    serviceTiers: [],
+    multiAgentReasoningEffort: "xhigh",
+    upstreamId: "gpt-6.2-sol",
+    cyberAccessProgram: "daybreak_red",
+  });
+  assertEquals(models[3].capabilities, { images: false });
+  assertEquals(models[3].options, { fast: true });
+});
+
+Deno.test("resolveReasoningEffort translates ultra and persistent like Codex 0.174+", () => {
+  const withMultiAgent = {
+    id: "gpt-6.2-sol",
+    displayName: "GPT-6.2-Sol",
+    privateData: {
+      reasoningEfforts: ["low", "medium", "high", "xhigh", "max", "ultra"],
+      multiAgentReasoningEffort: "xhigh",
+    },
+  };
+  assertEquals(resolveReasoningEffort(withMultiAgent, "ultra"), "xhigh");
+  assertEquals(resolveReasoningEffort(withMultiAgent, "max"), "max");
+  assertEquals(resolveReasoningEffort(withMultiAgent, "persistent"), "disabled");
+
+  const withoutMultiAgent = {
+    id: "gpt-6-sol",
+    displayName: "GPT-6-Sol",
+    privateData: { reasoningEfforts: ["low", "high", "max", "ultra"] },
+  };
+  assertEquals(resolveReasoningEffort(withoutMultiAgent, "ultra"), "max");
+
+  const withoutMax = {
+    id: "gpt-legacy",
+    displayName: "GPT Legacy",
+    privateData: { reasoningEfforts: ["low", "xhigh", "ultra"] },
+  };
+  assertEquals(resolveReasoningEffort(withoutMax, "ultra"), "xhigh");
+});
+
+Deno.test("invoke and refreshAccount automatically refresh expired ChatGPT OAuth tokens", async () => {
+  const expiredToken = jwt({
+    "https://api.openai.com/auth": { chatgpt_account_id: "acct-1" },
+    exp: Math.floor(Date.now() / 1000) - 60,
+  });
+  const freshToken = jwt({
+    "https://api.openai.com/auth": { chatgpt_account_id: "acct-1" },
+    exp: Math.floor(Date.now() / 1000) + 7200,
+    email: "refreshed@example.com",
+  });
+  const draft = await credentialDraft({
+    accessToken: expiredToken,
+    refreshToken: "rt-old",
+    displayName: null,
+  });
+
+  let streamAuth = "";
+  let refreshCalls = 0;
+  const result = await codexChannel.invoke(
+    {
+      model: { id: "gpt-6.2-sol", displayName: "GPT-6.2-Sol", privateData: { reasoningEfforts: ["low", "max", "ultra"], multiAgentReasoningEffort: "max" } },
+      resource: snapshot(draft.privateData),
+      request: { ...request(), reasoning: { enabled: true, effort: "ultra" } },
+    },
+    { emit: () => {} },
+    context({
+      fetch: (url, init) => {
+        refreshCalls += 1;
+        assertEquals(url, "https://auth.openai.com/oauth/token");
+        assertEquals(JSON.parse(init?.body ?? "{}"), {
+          client_id: "app_EMoamEEZ73f0CkXaXp7hrann",
+          grant_type: "refresh_token",
+          refresh_token: "rt-old",
+        });
+        return {
+          status: 200,
+          headers: {},
+          body: JSON.stringify({ access_token: freshToken, refresh_token: "rt-new" }),
+        };
+      },
+      stream: (_url, init) => {
+        streamAuth = init?.headers?.authorization ?? "";
+        assertEquals(JSON.parse(init?.body ?? "{}").reasoning?.effort, "max");
+        return {
+          status: 200,
+          headers: {},
+          lines: sse(['data: {"type":"response.completed","response":{}}']),
+        };
+      },
+    }),
+  );
+  assertEquals(refreshCalls, 1);
+  assertEquals(streamAuth, `Bearer ${freshToken}`);
+  assertEquals(result.status, "completed");
+  const patched = (result.patch?.privateData as Record<string, unknown>);
+  assertEquals(patched.accessToken, freshToken);
+  assertEquals(patched.refreshToken, "rt-new");
+
+  // Permanent refresh rejection invalidates the account cleanly.
+  const invalidPatch = await refreshAccount(
+    snapshot(draft.privateData),
+    context({
+      fetch: () => ({
+        status: 400,
+        headers: {},
+        body: JSON.stringify({ error: { code: "refresh_token_reused" } }),
+      }),
+    }),
+  );
+  assertEquals(invalidPatch.state?.status, "invalid");
+});
+
+Deno.test("parseCodexUsage maps new ChatGPT plan types", () => {
+  assertEquals(parseCodexUsage({ plan_type: "prolite" }).planLabel, "ChatGPT Pro Lite");
+  assertEquals(parseCodexUsage({ plan_type: "promax" }).planLabel, "ChatGPT Pro Max");
+  assertEquals(parseCodexUsage({ plan_type: "edu" }).planLabel, "ChatGPT Edu");
+});
+

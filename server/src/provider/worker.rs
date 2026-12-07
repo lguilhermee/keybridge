@@ -70,14 +70,20 @@ struct InvocationState {
 /// Provider network request: two outbound shapes - standard reqwest or BoringSSL fingerprint emulation (wreq).
 enum ProviderRequest {
     Standard(reqwest::RequestBuilder),
-    Emulated(wreq::RequestBuilder),
+    Emulated {
+        primary: wreq::RequestBuilder,
+        fallback: Option<Box<wreq::RequestBuilder>>,
+    },
 }
 
 impl ProviderRequest {
     fn timeout(self, timeout: Duration) -> Self {
         match self {
             Self::Standard(request) => Self::Standard(request.timeout(timeout)),
-            Self::Emulated(request) => Self::Emulated(request.timeout(timeout)),
+            Self::Emulated { primary, fallback } => Self::Emulated {
+                primary: primary.timeout(timeout),
+                fallback: fallback.map(|request| Box::new(request.timeout(timeout))),
+            },
         }
     }
 
@@ -85,11 +91,21 @@ impl ProviderRequest {
     async fn send(self) -> Result<reqwest::Response> {
         match self {
             Self::Standard(request) => Ok(request.send().await?),
-            Self::Emulated(request) => request
-                .send()
-                .await
-                .map(reqwest_response)
-                .map_err(|error| Error::Provider(format!("emulated HTTP request: {error}"))),
+            Self::Emulated { primary, fallback } => match primary.send().await {
+                Ok(response) => Ok(reqwest_response(response)),
+                Err(error) if fallback.is_some() && (error.is_connect() || error.is_timeout()) => {
+                    tracing::warn!(%error, "egress proxy unreachable; falling back to direct emulated client");
+                    fallback
+                        .unwrap()
+                        .send()
+                        .await
+                        .map(reqwest_response)
+                        .map_err(|fallback_error| {
+                            Error::Provider(format!("emulated HTTP request: {fallback_error}"))
+                        })
+                }
+                Err(error) => Err(Error::Provider(format!("emulated HTTP request: {error}"))),
+            },
         }
     }
 }
@@ -620,15 +636,35 @@ impl HostContext {
             (body, _) => body,
         };
         let request = if self.emulated_hosts.contains(&host) {
-            let client = crate::network::emulated_client(&self.store).await?;
-            let mut request = client.request(method, url.as_str());
-            if !headers.is_empty() {
-                request = request.headers(headers);
+            // Only anonymous free-lane inference requests rotate through opencode-egress.json;
+            // authenticated API calls (e.g. OpenCode Go) and catalog GETs always go direct.
+            let is_anonymous_inference = method == reqwest::Method::POST
+                && headers
+                    .get(reqwest::header::AUTHORIZATION)
+                    .and_then(|value| value.to_str().ok())
+                    .is_some_and(|value| value.trim().eq_ignore_ascii_case("Bearer public"));
+            let (client, used_egress_proxy) =
+                crate::network::emulated_client(&self.store, is_anonymous_inference).await?;
+            let build_emulated = |client: &wreq::Client, body: Option<Vec<u8>>| {
+                let mut request = client.request(method.clone(), url.as_str());
+                if !headers.is_empty() {
+                    request = request.headers(headers.clone());
+                }
+                if let Some(body) = body {
+                    request = request.body(body);
+                }
+                request
+            };
+            let fallback = if used_egress_proxy {
+                let direct = crate::network::emulated_client_direct(&self.store).await?;
+                Some(Box::new(build_emulated(&direct, body.clone())))
+            } else {
+                None
+            };
+            ProviderRequest::Emulated {
+                primary: build_emulated(&client, body),
+                fallback,
             }
-            if let Some(body) = body {
-                request = request.body(body);
-            }
-            ProviderRequest::Emulated(request)
         } else {
             let client = crate::network::client_builder(&self.store)
                 .await?
