@@ -6,6 +6,8 @@ import {
   type ClaudeCodeHarnessStatus,
   type CursorHarnessStatus,
   type ExternalApiSettings,
+  type ImageGenerationSettings,
+  type ImageGenerationStatus,
   type LlmCall,
   type Model,
   type Overview,
@@ -140,6 +142,13 @@ let proxySettings: ProxySettings = {
   has_password: false,
 };
 let tabSettings: TabSettings = { mode: "public", address: "" };
+let imageGenSettings: ImageGenerationStatus = {
+  mode: "auto",
+  codexModel: "gpt-image-2",
+  antigravityModel: "gemini-nano-banana-2.1",
+  codexReady: true,
+  antigravityReady: true,
+};
 let pricingSettings: TokenPricingSettings = {
   input_per_million: 5.0,
   output_per_million: 25.0,
@@ -270,6 +279,11 @@ export function installDemoApi() {
     if (path === "/settings/tab") {
       tabSettings = body as TabSettings;
       return json(tabSettings);
+    }
+    if (path === "/settings/image-generation" && method === "GET") return json(imageGenSettings);
+    if (path === "/settings/image-generation") {
+      imageGenSettings = { ...imageGenSettings, ...(body as ImageGenerationSettings) };
+      return json(imageGenSettings);
     }
     if (path === "/settings/pricing" && method === "GET") return json(pricingSettings);
     if (path === "/settings/pricing") {

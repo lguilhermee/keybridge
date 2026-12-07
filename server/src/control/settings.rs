@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::store::{
     CommitPromptLocale, CommitSettings, DesktopSettings, ExternalApiSettings, HeadroomSettings,
-    PortSettings, ProxySettings, ProxySettingsInput, StatisticsStorage, StatisticsStorageScope,
-    TabSettings, TokenPricingSettings,
+    ImageGenerationSettings, PortSettings, ProxySettings, ProxySettingsInput, StatisticsStorage,
+    StatisticsStorageScope, TabSettings, TokenPricingSettings,
 };
 
 use super::{ControlService, ObservabilitySettings};
@@ -165,6 +165,19 @@ pub async fn update_commit(
     let saved = service.set_commit_settings(settings).await?;
     let default_locale = saved.prompt_locale;
     Ok(Json(CommitSettingsView::new(saved, default_locale)))
+}
+
+pub async fn get_image_generation(
+    State(service): State<ControlService>,
+) -> Result<Json<crate::image_gen::ImageGenerationStatus>> {
+    Ok(Json(service.image_generation_status().await?))
+}
+
+pub async fn update_image_generation(
+    State(service): State<ControlService>,
+    Json(settings): Json<ImageGenerationSettings>,
+) -> Result<Json<crate::image_gen::ImageGenerationStatus>> {
+    Ok(Json(service.set_image_generation_settings(settings).await?))
 }
 
 pub async fn get_pricing_settings(

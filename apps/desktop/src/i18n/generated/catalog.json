@@ -39,6 +39,18 @@
         }
       ]
     },
+    "0016083b68aa8215": {
+      "source": "Connect a Google Antigravity account in Providers to enable",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 619,
+          "column": 19
+        }
+      ]
+    },
     "002c7c68468b4f55": {
       "source": "Direct",
       "kind": "text",
@@ -46,17 +58,17 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 78,
+          "line": 88,
           "column": 35
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 106,
+          "line": 116,
           "column": 41
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 179,
+          "line": 189,
           "column": 27
         }
       ]
@@ -94,6 +106,18 @@
           "file": "shell/WindowControls.tsx",
           "line": 38,
           "column": 37
+        }
+      ]
+    },
+    "0257077c75a9ab62": {
+      "source": "Image backend",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 572,
+          "column": 22
         }
       ]
     },
@@ -224,6 +248,18 @@
         }
       ]
     },
+    "04d9c3e6dc7d4587": {
+      "source": "ChatGPT Image model",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 594,
+          "column": 22
+        }
+      ]
+    },
     "0546c1c662bcddb6": {
       "source": "To add",
       "kind": "text",
@@ -326,7 +362,7 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 447,
+          "line": 457,
           "column": 17
         }
       ]
@@ -567,7 +603,7 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 99,
+          "line": 109,
           "column": 21
         }
       ]
@@ -748,7 +784,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 68,
+          "line": 78,
           "column": 15
         }
       ]
@@ -772,7 +808,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 444,
+          "line": 454,
           "column": 17
         }
       ]
@@ -784,7 +820,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 316,
+          "line": 326,
           "column": 23
         }
       ]
@@ -808,12 +844,12 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 409,
+          "line": 419,
           "column": 18
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 413,
+          "line": 423,
           "column": 16
         }
       ]
@@ -854,23 +890,28 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 84,
+          "line": 94,
           "column": 119
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 260,
+          "line": 270,
           "column": 41
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 304,
+          "line": 314,
           "column": 22
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 401,
+          "line": 411,
           "column": 123
+        },
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 551,
+          "column": 36
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
@@ -1014,7 +1055,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 606,
+          "line": 619,
           "column": 21
         }
       ]
@@ -1078,23 +1119,28 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 83,
+          "line": 93,
           "column": 64
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 258,
+          "line": 268,
           "column": 78
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 305,
+          "line": 315,
           "column": 21
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 400,
+          "line": 410,
           "column": 128
+        },
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 549,
+          "column": 64
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
@@ -1154,7 +1200,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 308,
+          "line": 318,
           "column": 14
         },
         {
@@ -1540,6 +1586,18 @@
         }
       ]
     },
+    "23386aba30abf4fa": {
+      "source": "Image generation",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 568,
+          "column": 25
+        }
+      ]
+    },
     "23434d4da25e6002": {
       "source": "Configure at least two models to set a refusal fallback.",
       "kind": "text",
@@ -1920,7 +1978,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 422,
+          "line": 432,
           "column": 17
         }
       ]
@@ -2437,7 +2495,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 240,
+          "line": 250,
           "column": 15
         }
       ]
@@ -2744,18 +2802,23 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 87,
+          "line": 97,
           "column": 94
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 269,
+          "line": 279,
           "column": 10
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 404,
+          "line": 414,
           "column": 112
+        },
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 556,
+          "column": 8
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
@@ -2815,17 +2878,17 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 128,
+          "line": 138,
           "column": 81
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 255,
+          "line": 265,
           "column": 8
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 438,
+          "line": 448,
           "column": 48
         },
         {
@@ -2854,7 +2917,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 115,
+          "line": 125,
           "column": 21
         }
       ]
@@ -2921,12 +2984,12 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 79,
+          "line": 89,
           "column": 12
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 107,
+          "line": 117,
           "column": 41
         },
         {
@@ -2996,17 +3059,17 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 114,
+          "line": 124,
           "column": 22
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 120,
+          "line": 130,
           "column": 25
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 131,
+          "line": 141,
           "column": 20
         }
       ]
@@ -3091,7 +3154,7 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 276,
+          "line": 286,
           "column": 27
         }
       ]
@@ -3149,6 +3212,18 @@
           "file": "features/calls/CallsTable.tsx",
           "line": 71,
           "column": 3
+        }
+      ]
+    },
+    "4ffe3e576ee30661": {
+      "source": "Antigravity subscription ready",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 618,
+          "column": 19
         }
       ]
     },
@@ -3262,7 +3337,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 376,
+          "line": 386,
           "column": 15
         }
       ]
@@ -3274,12 +3349,12 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 266,
+          "line": 276,
           "column": 10
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 298,
+          "line": 308,
           "column": 16
         }
       ]
@@ -3402,7 +3477,7 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 91,
+          "line": 101,
           "column": 94
         }
       ]
@@ -3414,7 +3489,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 447,
+          "line": 457,
           "column": 38
         }
       ]
@@ -4236,17 +4311,17 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 98,
+          "line": 108,
           "column": 22
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 103,
+          "line": 113,
           "column": 24
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 127,
+          "line": 137,
           "column": 20
         }
       ]
@@ -4655,8 +4730,18 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 330,
+          "line": 340,
           "column": 21
+        },
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 540,
+          "column": 26
+        },
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 583,
+          "column": 42
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
@@ -4845,7 +4930,7 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 410,
+          "line": 420,
           "column": 17
         }
       ]
@@ -4912,7 +4997,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 672,
+          "line": 685,
           "column": 43
         }
       ]
@@ -5012,12 +5097,12 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 280,
+          "line": 290,
           "column": 24
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 288,
+          "line": 298,
           "column": 24
         }
       ]
@@ -5500,6 +5585,18 @@
         }
       ]
     },
+    "8a6ea61131588ed4": {
+      "source": "Connect a ChatGPT account in Providers to enable",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 598,
+          "column": 19
+        }
+      ]
+    },
     "8a7525b1492fb848": {
       "source": "Notes",
       "kind": "text",
@@ -5599,6 +5696,18 @@
           "file": "features/providers/ProvidersPage.tsx",
           "line": 202,
           "column": 123
+        }
+      ]
+    },
+    "8c548e15656ba26e": {
+      "source": "Use your connected ChatGPT or Google Antigravity subscription for Cursor GenerateImage and /byok/v1/images.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 573,
+          "column": 21
         }
       ]
     },
@@ -5897,7 +6006,7 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 434,
+          "line": 444,
           "column": 18
         }
       ]
@@ -6036,6 +6145,23 @@
           "file": "features/providers/AccountProviderDetail.tsx",
           "line": 222,
           "column": 14
+        }
+      ]
+    },
+    "96156b91de77abc7": {
+      "source": "Google Nano Banana (Antigravity)",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 542,
+          "column": 34
+        },
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 582,
+          "column": 50
         }
       ]
     },
@@ -6203,7 +6329,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 328,
+          "line": 338,
           "column": 27
         }
       ]
@@ -6227,12 +6353,12 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 77,
+          "line": 87,
           "column": 35
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 105,
+          "line": 115,
           "column": 41
         }
       ]
@@ -6299,7 +6425,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 421,
+          "line": 431,
           "column": 18
         }
       ]
@@ -6460,6 +6586,23 @@
           "file": "features/overview/metrics/OverviewMetrics.tsx",
           "line": 85,
           "column": 5
+        }
+      ]
+    },
+    "a011c60f13b4d8ac": {
+      "source": "ChatGPT Image (Codex)",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 541,
+          "column": 28
+        },
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 581,
+          "column": 44
         }
       ]
     },
@@ -6788,6 +6931,23 @@
         }
       ]
     },
+    "a97f4fbfe27b2885": {
+      "source": "Auto (Codex or Antigravity)",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 543,
+          "column": 23
+        },
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 580,
+          "column": 43
+        }
+      ]
+    },
     "a99dd514fa4c9267": {
       "source": "Open authorization page",
       "kind": "text",
@@ -6957,7 +7117,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 443,
+          "line": 453,
           "column": 18
         }
       ]
@@ -7051,7 +7211,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 327,
+          "line": 337,
           "column": 29
         }
       ]
@@ -7628,6 +7788,18 @@
         }
       ]
     },
+    "c0c6c411fdede21e": {
+      "source": "Codex subscription ready",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 597,
+          "column": 19
+        }
+      ]
+    },
     "c13603d39842be8e": {
       "source": " must be an integer from 0 to 65535",
       "kind": "text",
@@ -8084,7 +8256,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 329,
+          "line": 339,
           "column": 34
         }
       ]
@@ -8417,7 +8589,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 667,
+          "line": 680,
           "column": 43
         }
       ]
@@ -8510,18 +8682,23 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 84,
+          "line": 94,
           "column": 102
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 260,
+          "line": 270,
           "column": 24
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 401,
+          "line": 411,
           "column": 106
+        },
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 551,
+          "column": 19
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
@@ -8824,7 +9001,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 62,
+          "line": 72,
           "column": 77
         }
       ]
@@ -9466,6 +9643,18 @@
         }
       ]
     },
+    "f372a4c874fc2e98": {
+      "source": "Google Nano Banana model",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 615,
+          "column": 22
+        }
+      ]
+    },
     "f3d674280ec5d678": {
       "source": "Codex is using its own settings until a model is added on the Providers page.",
       "kind": "text",
@@ -9524,6 +9713,18 @@
         }
       ]
     },
+    "f44619f2ef9c7374": {
+      "source": "Image generation settings saved",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 530,
+          "column": 15
+        }
+      ]
+    },
     "f4ccae29e1bb0c20": {
       "source": "Running",
       "kind": "text",
@@ -9536,7 +9737,7 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 326,
+          "line": 336,
           "column": 28
         }
       ]

@@ -17,6 +17,7 @@ mod tool_call_dispatch;
 pub(crate) mod tool_call_result;
 
 use crate::{
+    image_gen::ImageGenerator,
     model::{CanonicalMessage, MessageContent, Role, ToolCall},
     search::{WebCache, WebFetch, WebSearch},
     store::Store,
@@ -34,6 +35,7 @@ pub struct ToolDispatcher {
     results: ToolResultSender,
     search: WebSearch,
     fetch: WebFetch,
+    image_gen: ImageGenerator,
     store: Option<Store>,
     edit_schedule: Arc<Mutex<EditSchedule>>,
 }
@@ -63,6 +65,7 @@ impl ToolDispatcher {
             results,
             search: WebSearch::built_in(),
             fetch: WebFetch::built_in(),
+            image_gen: ImageGenerator::disabled(),
             store: None,
             edit_schedule: Arc::new(Mutex::new(EditSchedule::default())),
         }
@@ -73,12 +76,14 @@ impl ToolDispatcher {
         results: ToolResultSender,
         store: Store,
         web_cache: WebCache,
+        image_gen: ImageGenerator,
     ) -> Self {
         Self {
             runtime,
             results,
             search: WebSearch::managed(store.clone()),
             fetch: WebFetch::managed(store.clone(), web_cache),
+            image_gen,
             store: Some(store),
             edit_schedule: Arc::new(Mutex::new(EditSchedule::default())),
         }
@@ -242,6 +247,7 @@ impl ToolDispatcher {
             &self.results,
             &self.search,
             &self.fetch,
+            &self.image_gen,
             pending,
             response,
         )

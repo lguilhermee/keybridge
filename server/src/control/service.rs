@@ -871,6 +871,20 @@ impl ControlService {
     ) -> Result<TokenPricingSettings> {
         self.store.set_pricing_settings(settings).await
     }
+
+    pub async fn image_generation_status(&self) -> Result<crate::image_gen::ImageGenerationStatus> {
+        crate::image_gen::ImageGenerator::managed(self.store.clone(), self.providers.clone())
+            .status()
+            .await
+    }
+
+    pub async fn set_image_generation_settings(
+        &self,
+        settings: crate::store::ImageGenerationSettings,
+    ) -> Result<crate::image_gen::ImageGenerationStatus> {
+        self.store.set_image_generation_settings(settings).await?;
+        self.image_generation_status().await
+    }
 }
 
 /// The output count shown for this call is an estimate, not a provider report:

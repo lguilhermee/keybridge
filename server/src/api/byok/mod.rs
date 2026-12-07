@@ -1,5 +1,6 @@
 //! External OpenAI and Anthropic compatible API.
 mod direct;
+mod images;
 mod models;
 mod output;
 mod protocol;
@@ -51,6 +52,8 @@ pub fn router(
         .route("/byok/v1/chat/completions", post(chat))
         .route("/byok/v1/responses", post(responses))
         .route("/byok/v1/messages", post(messages))
+        .route("/byok/v1/images/generations", post(images::generations))
+        .route("/byok/v1/images/edits", post(images::edits))
         // Million-token inputs can exceed Axum's default 2 MiB JSON limit.
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(ApiState {

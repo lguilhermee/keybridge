@@ -52,6 +52,7 @@ pub(crate) struct PrepareDependencies<'a> {
     pub blob_sync: &'a BlobSynchronizer,
     pub context_sync: &'a RequestContextSynchronizer,
     pub local_rules_dir: Option<&'a std::path::Path>,
+    pub image_generation_enabled: bool,
 }
 
 pub(crate) async fn prepare(
@@ -66,6 +67,7 @@ pub(crate) async fn prepare(
         blob_sync,
         context_sync,
         local_rules_dir,
+        image_generation_enabled,
     } = dependencies;
     checkpoint
         .import_prefetched(&request.pre_fetched_blobs)
@@ -142,6 +144,9 @@ pub(crate) async fn prepare(
     let mut model = model::requested_model(request)?;
     if let Some(configured_model) = store.model(&model.model_id).await? {
         configured_model.configure(&mut model);
+    }
+    if image_generation_enabled {
+        model.supports_image_generation = true;
     }
     let dynamic = context::dynamic_mcp(request, &request_context)?;
     let subagent_model_overrides = model::overrides(request)?;
@@ -679,6 +684,13 @@ fn exec_context(
             .as_ref()
             .map(|env| env.terminals_folder.clone())
             .unwrap_or_default(),
+        workspace_root: request_context.env.as_ref().and_then(|env| {
+            env.workspace_paths
+                .first()
+                .filter(|path| !path.trim().is_empty())
+                .or_else(|| (!env.project_folder.trim().is_empty()).then_some(&env.project_folder))
+                .map(std::path::PathBuf::from)
+        }),
         admin_command_denylist: request_context.admin_command_denylist.clone(),
         mcp_routes: context::meta_mcp_routes(request_context),
     }

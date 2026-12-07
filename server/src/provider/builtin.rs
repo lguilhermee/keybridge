@@ -28,6 +28,13 @@ const CODEX_AUTH: &[(&str, &str)] = &[
         )),
     ),
     (
+        "images.ts",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/providers/built-in/codex-auth/images.ts"
+        )),
+    ),
+    (
         "models.ts",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -129,6 +136,13 @@ const ANTIGRAVITY_AUTH: &[(&str, &str)] = &[
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/providers/built-in/antigravity-auth/channel.ts"
+        )),
+    ),
+    (
+        "images.ts",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/providers/built-in/antigravity-auth/images.ts"
         )),
     ),
     (

@@ -21,7 +21,10 @@ pub use descriptor::{
     ProviderResourceDescriptor, ProviderResourceView, ADAPTER_ID_PREFIX,
 };
 pub(crate) use migrate::migrate_legacy_plugin_dir;
-pub use registry::{ImportResponse, OAuthBeginResponse, OAuthPollResponse, ProviderRegistry};
+pub use registry::{
+    ImportResponse, OAuthBeginResponse, OAuthPollResponse, ProviderGeneratedImage,
+    ProviderImageInput, ProviderImageOutput, ProviderImageRequest, ProviderRegistry,
+};
 pub use runtime::{
     ProviderRuntime, ProviderRuntimePhase, ProviderRuntimeState, ProviderRuntimeStatus,
 };

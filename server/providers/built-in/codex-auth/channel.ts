@@ -7,6 +7,7 @@ import type {
 import type { JsonValue, ProviderContext } from "cursor-byok:provider";
 import { HttpError, streamOpenAiResponses } from "cursor-byok:protocol/openai-responses";
 import { codexModels, resolveReasoningEffort, upstreamModel } from "./models.ts";
+import { generateCodexImage } from "./images.ts";
 import {
   type AccountData,
   accountData,
@@ -216,4 +217,5 @@ export const codexChannel: ChannelSupport = {
   resourceType: RESOURCE_TYPE,
   models: codexModels,
   invoke,
+  generateImage: generateCodexImage,
 };

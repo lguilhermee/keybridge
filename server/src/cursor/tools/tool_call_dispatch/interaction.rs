@@ -4,8 +4,11 @@
 #[cfg(test)]
 mod tests;
 
+use tokio_util::sync::CancellationToken;
+
 use crate::{
     cursor::{protocol::proto::agent::v1 as pb, tools::codec as interaction},
+    image_gen::{CursorImageArgs, ImageGenerator},
     model::ToolCall,
     search::{WebFetch, WebFetchRequest, WebSearch},
     Error, Result,
@@ -37,6 +40,7 @@ pub(super) async fn resume(
     results: &ToolResultSender,
     search: &WebSearch,
     fetch: &WebFetch,
+    image_gen: &ImageGenerator,
     pending: PendingInteraction,
     response: &pb::InteractionResponse,
 ) -> Result<InteractionContinuation> {
@@ -66,9 +70,81 @@ pub(super) async fn resume(
         start_web_fetch(results.clone(), fetch.clone(), pending)?;
         return Ok(InteractionContinuation::Pending);
     }
+    if normalized(&pending.call.name) == "generateimage" {
+        if let Some(pb::interaction_response::Result::GenerateImageRequestResponse(
+            pb::GenerateImageRequestResponse {
+                result: Some(pb::generate_image_request_response::Result::Approved(approved)),
+            },
+        )) = response.result.as_ref()
+        {
+            start_generate_image(
+                results.clone(),
+                image_gen.clone(),
+                pending,
+                approved.description.clone(),
+            )?;
+            return Ok(InteractionContinuation::Pending);
+        }
+    }
     Ok(InteractionContinuation::Completed(Box::new(
         result::from_interaction(pending, response)?,
     )))
+}
+
+fn start_generate_image(
+    results: ToolResultSender,
+    image_gen: ImageGenerator,
+    pending: PendingInteraction,
+    approved_description: String,
+) -> Result<()> {
+    let args = &pending.call.arguments;
+    let description = if !approved_description.trim().is_empty() {
+        approved_description
+    } else {
+        args.get("description")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let filename = args
+        .get("filename")
+        .or_else(|| args.get("file_path"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let aspect_ratio = args
+        .get("aspect_ratio")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let reference_image_paths = args
+        .get("reference_image_paths")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    let image_args = CursorImageArgs {
+        description,
+        filename,
+        reference_image_paths,
+        aspect_ratio,
+    };
+    let workspace_root = pending.workspace_root.clone();
+    tokio::spawn(async move {
+        let outcome = image_gen
+            .execute_cursor_tool(
+                workspace_root.as_deref(),
+                image_args,
+                CancellationToken::new(),
+            )
+            .await
+            .map_err(|error| error.to_string());
+        match result::complete_generate_image(pending, outcome) {
+            Ok(completion) => results.send(completion),
+            Err(error) => results.send_error(error),
+        }
+    });
+    Ok(())
 }
 
 fn start_web_fetch(

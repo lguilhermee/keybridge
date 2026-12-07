@@ -125,6 +125,38 @@ export type ChannelResult =
   | { status: "resource-error"; message: string; patch: ResourcePatch }
   | { status: "request-error"; message: string; patch?: ResourcePatch };
 
+export type ImageInput = {
+  mediaType: string;
+  dataBase64: string;
+};
+
+export type ImageGenerateRequest = {
+  prompt: string;
+  model: string | null;
+  aspectRatio: string | null;
+  size: string | null;
+  quality: string | null;
+  background: string | null;
+  n: number | null;
+  referenceImages: ImageInput[];
+};
+
+export type GeneratedImage = {
+  mediaType: string;
+  dataBase64: string;
+  revisedPrompt?: string | null;
+};
+
+export type ImageGenerateInput = {
+  resource: ResourceSnapshot | null;
+  request: ImageGenerateRequest;
+};
+
+export type ImageGenerateResult =
+  | { status: "completed"; images: GeneratedImage[]; model: string; patch?: ResourcePatch }
+  | { status: "resource-error"; message: string; patch: ResourcePatch }
+  | { status: "request-error"; message: string; patch?: ResourcePatch };
+
 export type ChannelSupport = {
   id: string;
   displayName: LocalizedText;
@@ -139,4 +171,8 @@ export type ChannelSupport = {
     output: ChannelOutput,
     context: ProviderContext,
   ): Promise<ChannelResult>;
+  generateImage?(
+    input: ImageGenerateInput,
+    context: ProviderContext,
+  ): Promise<ImageGenerateResult>;
 };

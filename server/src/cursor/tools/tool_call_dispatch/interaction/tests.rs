@@ -79,9 +79,16 @@ async fn web_fetch_cached_pages_require_approval_and_preserve_conversation_owner
     );
     let pending = runtime.take_interaction(id).await.unwrap();
     assert!(matches!(
-        resume(&results, &search, &fetch, pending, &response(id, true))
-            .await
-            .unwrap(),
+        resume(
+            &results,
+            &search,
+            &fetch,
+            &crate::image_gen::ImageGenerator::disabled(),
+            pending,
+            &response(id, true),
+        )
+        .await
+        .unwrap(),
         InteractionContinuation::Pending
     ));
     let completion = receiver.recv().await.unwrap().unwrap();
@@ -98,9 +105,16 @@ async fn web_fetch_cached_pages_require_approval_and_preserve_conversation_owner
 
     let id = reserve(&runtime, &call, "other-conversation").await;
     let pending = runtime.take_interaction(id).await.unwrap();
-    resume(&results, &search, &fetch, pending, &response(id, true))
-        .await
-        .unwrap();
+    resume(
+        &results,
+        &search,
+        &fetch,
+        &crate::image_gen::ImageGenerator::disabled(),
+        pending,
+        &response(id, true),
+    )
+    .await
+    .unwrap();
     let completion = receiver.recv().await.unwrap().unwrap();
     assert!(completion.result().is_error);
     assert!(!completion.result().content.contains("TAIL"));
@@ -117,6 +131,7 @@ async fn web_fetch_denial_and_preapproval_cancellation_never_read_cache() {
         &results,
         &WebSearch::built_in(),
         &WebFetch::built_in(),
+        &crate::image_gen::ImageGenerator::disabled(),
         pending,
         &response(id, false),
     )

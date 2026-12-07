@@ -27,6 +27,7 @@ import {
   refreshAccount,
   RESOURCE_TYPE,
 } from "./resources.ts";
+import { generateAntigravityImage } from "./images.ts";
 
 export function isQuotaError(error: string): boolean {
   const message = error.toLowerCase();
@@ -1584,4 +1585,5 @@ export const antigravityChannel: ChannelSupport = {
   resourceType: RESOURCE_TYPE,
   models: antigravityModels,
   invoke,
+  generateImage: generateAntigravityImage,
 };

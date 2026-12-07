@@ -27,7 +27,7 @@ use super::{
 use crate::{protocol::CallRecorder, store::Store, Error, Result};
 
 const INVOCATION_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-const MAX_NETWORK_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_NETWORK_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_STREAM_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Output of one streaming call: zero or more events followed by exactly one final result.

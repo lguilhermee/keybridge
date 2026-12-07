@@ -17,12 +17,55 @@ const CODEX_TAKEOVER_KEY: &str = "codex_takeover";
 const CLAUDE_CODE_TAKEOVER_KEY: &str = "claude_code_takeover";
 const ANTIGRAVITY_TAKEOVER_KEY: &str = "antigravity_takeover";
 const HEADROOM_SETTINGS_KEY: &str = "headroom";
+const IMAGE_GENERATION_SETTINGS_KEY: &str = "image_generation";
+
+pub const DEFAULT_CODEX_IMAGE_MODEL: &str = "gpt-image-2";
+pub const DEFAULT_ANTIGRAVITY_IMAGE_MODEL: &str = "gemini-nano-banana-2.1";
 
 /// Embedded default system prompts for commit message generation.
 pub const DEFAULT_COMMIT_PROMPT_ZH_CN: &str = include_str!("../../prompt/cursor/commit/zh-CN.md");
 pub const DEFAULT_COMMIT_PROMPT_EN_US: &str = include_str!("../../prompt/cursor/commit/en-US.md");
 
 pub const PUBLIC_TAB_SERVICE_URL: &str = "https://tab.leokun.cn";
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageGenerationMode {
+    Off,
+    #[default]
+    Auto,
+    Codex,
+    Antigravity,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageGenerationSettings {
+    #[serde(default)]
+    pub mode: ImageGenerationMode,
+    #[serde(default = "default_codex_image_model")]
+    pub codex_model: String,
+    #[serde(default = "default_antigravity_image_model")]
+    pub antigravity_model: String,
+}
+
+fn default_codex_image_model() -> String {
+    DEFAULT_CODEX_IMAGE_MODEL.to_owned()
+}
+
+fn default_antigravity_image_model() -> String {
+    DEFAULT_ANTIGRAVITY_IMAGE_MODEL.to_owned()
+}
+
+impl Default for ImageGenerationSettings {
+    fn default() -> Self {
+        Self {
+            mode: ImageGenerationMode::Auto,
+            codex_model: default_codex_image_model(),
+            antigravity_model: default_antigravity_image_model(),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub struct PortSettings {
@@ -724,6 +767,50 @@ impl Store {
             "INSERT INTO service_settings(setting_key, value_json, updated_at_ms) VALUES (?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms",
         )
         .bind(PRICING_SETTINGS_KEY)
+        .bind(value_json)
+        .bind(now_ms())
+        .execute(&self.pool)
+        .await?;
+        Ok(settings)
+    }
+
+    pub async fn image_generation_settings(&self) -> Result<ImageGenerationSettings> {
+        let value = sqlx::query_scalar::<_, String>(
+            "SELECT value_json FROM service_settings WHERE setting_key = ?",
+        )
+        .bind(IMAGE_GENERATION_SETTINGS_KEY)
+        .fetch_optional(&self.pool)
+        .await?;
+        value
+            .map(|value| serde_json::from_str(&value).map_err(Into::into))
+            .unwrap_or_else(|| Ok(ImageGenerationSettings::default()))
+    }
+
+    pub async fn set_image_generation_settings(
+        &self,
+        settings: ImageGenerationSettings,
+    ) -> Result<ImageGenerationSettings> {
+        let codex_model = settings.codex_model.trim();
+        let antigravity_model = settings.antigravity_model.trim();
+        let settings = ImageGenerationSettings {
+            mode: settings.mode,
+            codex_model: if codex_model.is_empty() {
+                default_codex_image_model()
+            } else {
+                codex_model.to_owned()
+            },
+            antigravity_model: if antigravity_model.is_empty() {
+                default_antigravity_image_model()
+            } else {
+                antigravity_model.to_owned()
+            },
+        };
+        let value_json = serde_json::to_string(&settings)?;
+        let _write = self.writes.lock().await;
+        sqlx::query(
+            "INSERT INTO service_settings(setting_key, value_json, updated_at_ms) VALUES (?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms",
+        )
+        .bind(IMAGE_GENERATION_SETTINGS_KEY)
         .bind(value_json)
         .bind(now_ms())
         .execute(&self.pool)

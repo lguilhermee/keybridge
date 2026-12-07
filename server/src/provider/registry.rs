@@ -8,7 +8,7 @@ use std::{
 
 use async_stream::try_stream;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
@@ -96,6 +96,41 @@ enum OAuthPollWork {
         code_verifier: String,
         callback_request: CallbackRequest,
     },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderImageInput {
+    pub media_type: String,
+    pub data_base64: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderImageRequest {
+    pub prompt: String,
+    pub model: Option<String>,
+    pub aspect_ratio: Option<String>,
+    pub size: Option<String>,
+    pub quality: Option<String>,
+    pub background: Option<String>,
+    pub n: Option<u32>,
+    pub reference_images: Vec<ProviderImageInput>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderGeneratedImage {
+    pub media_type: String,
+    pub data_base64: String,
+    #[serde(default)]
+    pub revised_prompt: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ProviderImageOutput {
+    pub model: String,
+    pub images: Vec<ProviderGeneratedImage>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -455,6 +490,141 @@ impl ProviderRegistry {
                 )))?;
             }
         })
+    }
+
+    pub async fn has_ready_resource(&self, provider_id: &str, channel_id: &str) -> bool {
+        let Ok(executable) = self.executable() else {
+            return false;
+        };
+        let Ok(entry) = self.find_entry(&executable, provider_id).await else {
+            return false;
+        };
+        let Ok(channel) = find_channel(&entry, channel_id) else {
+            return false;
+        };
+        let Some(resource_type) = channel.resource_type.as_deref() else {
+            return true;
+        };
+        let Ok(records) = self.select_resources(provider_id, resource_type).await else {
+            return false;
+        };
+        let now = now_ms();
+        records.iter().any(|record| record.state.is_ready(now))
+    }
+
+    pub async fn generate_image(
+        &self,
+        provider_id: &str,
+        channel_id: &str,
+        request: &ProviderImageRequest,
+        cancellation: CancellationToken,
+    ) -> Result<ProviderImageOutput> {
+        let executable = self.executable()?;
+        let entry = self.find_entry(&executable, provider_id).await?;
+        let channel = find_channel(&entry, channel_id)?;
+        let candidates: Vec<Option<(String, ResourceRecord)>> = match &channel.resource_type {
+            Some(resource_type) => {
+                let now = now_ms();
+                let eligible = self.select_resources(provider_id, resource_type).await?;
+                let ready: Vec<Option<(String, ResourceRecord)>> = eligible
+                    .iter()
+                    .filter(|record| record.state.is_ready(now))
+                    .cloned()
+                    .map(|record| Some((resource_type.clone(), record)))
+                    .collect();
+                if ready.is_empty() {
+                    return Err(no_ready_resource_error(&eligible, now));
+                }
+                ready
+            }
+            None => vec![None],
+        };
+        let total_candidates = candidates.len();
+        let worker = self.worker(&entry, &executable).await;
+        for (attempt_index, resource) in candidates.into_iter().enumerate() {
+            let params = serde_json::json!({
+                "channelId": channel_id,
+                "resource": resource
+                    .as_ref()
+                    .map(|(resource_type, record)| record.snapshot(resource_type)),
+                "request": request,
+            });
+            let value = worker
+                .invoke("provider.generateImage", params, cancellation.clone())
+                .await?;
+            let status = value
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let patch = value
+                .get("patch")
+                .filter(|patch| !patch.is_null())
+                .map(|patch| serde_json::from_value::<ResourcePatch>(patch.clone()))
+                .transpose()?;
+            if let (Some(patch), Some((resource_type, record))) = (patch, resource.as_ref()) {
+                if let Err(error) = self
+                    .inner
+                    .state
+                    .apply_patch(provider_id, resource_type, &record.id, patch)
+                    .await
+                {
+                    tracing::warn!(provider = %provider_id, %error, "failed to apply provider resource patch");
+                }
+            }
+            match status {
+                "completed" => {
+                    let images = value
+                        .get("images")
+                        .cloned()
+                        .map(serde_json::from_value::<Vec<ProviderGeneratedImage>>)
+                        .transpose()?
+                        .unwrap_or_default();
+                    if images.is_empty() {
+                        return Err(Error::Provider(format!(
+                            "provider '{provider_id}' returned no images"
+                        )));
+                    }
+                    let model = value
+                        .get("model")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    return Ok(ProviderImageOutput { model, images });
+                }
+                "resource-error" => {
+                    let message = value
+                        .get("message")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("provider image generation failed");
+                    if attempt_index + 1 < total_candidates {
+                        tracing::warn!(
+                            provider = %provider_id,
+                            attempt = attempt_index + 1,
+                            total = total_candidates,
+                            %message,
+                            "provider image resource failed; switching to next resource"
+                        );
+                        continue;
+                    }
+                    return Err(Error::Provider(message.to_owned()));
+                }
+                "request-error" => {
+                    let message = value
+                        .get("message")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("provider image generation failed");
+                    return Err(Error::Provider(message.to_owned()));
+                }
+                other => {
+                    return Err(Error::Protocol(format!(
+                        "unknown provider image result: {other}"
+                    )));
+                }
+            }
+        }
+        Err(Error::Provider(format!(
+            "provider '{provider_id}' image generation exhausted all resources"
+        )))
     }
 
     pub async fn oauth_begin(

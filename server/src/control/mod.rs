@@ -235,6 +235,10 @@ pub fn api_router(service: ControlService) -> Router {
             get(settings::get_commit).put(settings::update_commit),
         )
         .route(
+            "/__byok-api__/api/settings/image-generation",
+            get(settings::get_image_generation).put(settings::update_image_generation),
+        )
+        .route(
             "/__byok-api__/api/settings/pricing",
             get(settings::get_pricing_settings).put(settings::update_pricing_settings),
         )

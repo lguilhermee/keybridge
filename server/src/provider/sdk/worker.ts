@@ -117,6 +117,20 @@ async function dispatch(message: { id: string; method: string; params?: JsonValu
         );
         break;
       }
+      case "provider.generateImage": {
+        const generateImage = channel(params.channelId).generateImage;
+        if (!generateImage) {
+          throw new Error(`provider channel ${params.channelId} does not support image generation`);
+        }
+        result = await generateImage(
+          {
+            resource: (params.resource ?? null) as never,
+            request: params.request as never,
+          },
+          context,
+        );
+        break;
+      }
       case "models.list": {
         const models = channel(params.channelId).models;
         if (!models) throw new Error(`provider channel ${params.channelId} has no models`);

@@ -1453,3 +1453,75 @@ Deno.test("HTTP 400 request error stops immediately without retrying other Antig
   assertEquals(result.status, "request-error");
   assertEquals(calls, 1);
 });
+
+Deno.test("Antigravity generateImage calls CloudCode image_gen for Nano Banana with aspect ratio and reference images", async () => {
+  const captured: Array<{ url: string; body: Record<string, unknown>; ua: string }> = [];
+  const result = await antigravityChannel.generateImage!(
+    {
+      resource: snapshot({
+        accessToken: "mock-token",
+        refreshToken: null,
+        projectId: "proj-img",
+        displayName: "user@example.com",
+        quota: null,
+      }),
+      request: {
+        prompt: "retro futuristic neon banana poster",
+        model: "nano-banana",
+        aspectRatio: "16:9",
+        size: null,
+        quality: null,
+        background: null,
+        n: 1,
+        referenceImages: [{ mediaType: "image/png", dataBase64: "REFDATA" }],
+      },
+    },
+    context({
+      fetch: (url, init) => {
+        const body = JSON.parse(init?.body ?? "{}") as Record<string, unknown>;
+        captured.push({ url, body, ua: init?.headers?.["user-agent"] ?? "" });
+        return {
+          status: 200,
+          headers: {},
+          body: JSON.stringify({
+            response: {
+              candidates: [{
+                content: {
+                  parts: [
+                    { text: "Generated poster" },
+                    { inlineData: { mimeType: "image/png", data: "iVBORw0KGgo=" } },
+                  ],
+                },
+              }],
+            },
+          }),
+        };
+      },
+    }),
+  );
+
+  assertEquals(captured.length, 1);
+  assert(captured[0].url.endsWith("/v1internal:generateContent"));
+  assert(captured[0].ua.includes("antigravity/hub/2.38.0"));
+  assertEquals(captured[0].body.model, "gemini-nano-banana-2.1");
+  assertEquals(captured[0].body.requestType, "image_gen");
+  assertEquals(captured[0].body.project, "proj-img");
+  const inner = captured[0].body.request as Record<string, unknown>;
+  assertEquals(inner.generationConfig, {
+    responseModalities: ["TEXT", "IMAGE"],
+    imageConfig: { aspectRatio: "16:9" },
+  });
+  const contents = inner.contents as Array<{ role: string; parts: Array<Record<string, unknown>> }>;
+  assertEquals(contents[0].parts, [
+    { inlineData: { mimeType: "image/png", data: "REFDATA" } },
+    { text: "retro futuristic neon banana poster" },
+  ]);
+  assert(result.status === "completed");
+  assertEquals(result.model, "gemini-nano-banana-2.1");
+  assertEquals(result.images, [{
+    mediaType: "image/png",
+    dataBase64: "iVBORw0KGgo=",
+    revisedPrompt: "Generated poster",
+  }]);
+});
+

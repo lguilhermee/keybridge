@@ -122,6 +122,15 @@ impl TransportRegistry {
                     protocol,
                     compiler,
                     web_cache.clone(),
+                    providers
+                        .as_ref()
+                        .map(|providers| {
+                            crate::image_gen::ImageGenerator::managed(
+                                store.clone(),
+                                providers.clone(),
+                            )
+                        })
+                        .unwrap_or_else(crate::image_gen::ImageGenerator::disabled),
                     local_rules_dir,
                 ),
                 store,

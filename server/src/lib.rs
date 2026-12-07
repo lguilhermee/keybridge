@@ -6,6 +6,7 @@ pub mod control;
 pub mod cursor;
 pub mod error;
 pub mod headroom;
+pub mod image_gen;
 pub mod local_app;
 pub mod model;
 pub mod network;

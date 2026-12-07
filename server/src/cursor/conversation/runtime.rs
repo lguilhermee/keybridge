@@ -630,6 +630,7 @@ async fn start_generation(
         results.clone(),
         dependencies.store.clone(),
         dependencies.web_cache.clone(),
+        dependencies.image_gen.clone(),
     );
     let generation = RunGeneration {
         id: *next_generation,
@@ -769,6 +770,7 @@ fn spawn_run_request(
             &request,
             subagent_completions,
         );
+        let image_generation_enabled = dependencies.image_gen.is_available().await;
         let prepared = tokio::select! {
             biased;
             _ = generation.superseded.cancelled() => return,
@@ -782,6 +784,7 @@ fn spawn_run_request(
                     blob_sync: &blob_sync,
                     context_sync: &context_sync,
                     local_rules_dir: dependencies.local_rules_dir.as_deref(),
+                    image_generation_enabled,
                 },
             ) => prepared,
         };

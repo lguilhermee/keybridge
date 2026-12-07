@@ -54,6 +54,7 @@ pub struct ExecContext {
     pub allow_subagents: bool,
     pub subagents_disabled: bool,
     pub terminals_folder: String,
+    pub workspace_root: Option<std::path::PathBuf>,
     pub admin_command_denylist: Vec<String>,
     pub mcp_routes: HashMap<(String, String), McpRoute>,
 }
@@ -123,6 +124,7 @@ impl ExecContext {
 pub(crate) struct PendingInteraction {
     pub call: ToolCall,
     pub conversation_id: String,
+    pub workspace_root: Option<std::path::PathBuf>,
     pub started_at_ms: u64,
 }
 
@@ -226,6 +228,7 @@ impl CursorToolRuntime {
             PendingInteraction {
                 call: call.clone(),
                 conversation_id: context.conversation_id.clone(),
+                workspace_root: context.workspace_root.clone(),
                 started_at_ms: now_ms(),
             },
         );

@@ -28,6 +28,7 @@ pub(crate) struct ConversationDependencies {
     pub protocol: Arc<dyn Protocol>,
     pub compiler: PromptCompiler,
     pub web_cache: WebCache,
+    pub image_gen: crate::image_gen::ImageGenerator,
     /// The local rules service's md storage directory; merged into the request context at compile time.
     pub local_rules_dir: Option<std::path::PathBuf>,
 }
@@ -52,6 +53,7 @@ impl ConversationRegistry {
         protocol: Arc<dyn Protocol>,
         compiler: PromptCompiler,
         web_cache: WebCache,
+        image_gen: crate::image_gen::ImageGenerator,
         local_rules_dir: Option<std::path::PathBuf>,
     ) -> Self {
         Self {
@@ -65,6 +67,7 @@ impl ConversationRegistry {
                     protocol,
                     compiler,
                     web_cache,
+                    image_gen,
                     local_rules_dir,
                 },
             }),

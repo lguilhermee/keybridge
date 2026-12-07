@@ -896,3 +896,101 @@ Deno.test("parseCodexUsage maps new ChatGPT plan types", () => {
   assertEquals(parseCodexUsage({ plan_type: "edu" }).planLabel, "ChatGPT Edu");
 });
 
+Deno.test("Codex generateImage supports text-to-image, reference edits, and fallback model", async () => {
+  const token = jwt({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-1" } });
+  const draft = await credentialDraft({
+    accessToken: token,
+    refreshToken: null,
+    displayName: null,
+  });
+
+  const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const generated = await codexChannel.generateImage!(
+    {
+      resource: snapshot(draft.privateData),
+      request: {
+        prompt: "a glowing fox in a forest",
+        model: null,
+        aspectRatio: "16:9",
+        size: null,
+        quality: "high",
+        background: null,
+        n: 1,
+        referenceImages: [],
+      },
+    },
+    context({
+      fetch: (url, init) => {
+        const body = JSON.parse(init?.body ?? "{}") as Record<string, unknown>;
+        calls.push({ url, body });
+        if (body.model === "gpt-image-2") {
+          return {
+            status: 404,
+            headers: {},
+            body: JSON.stringify({ error: { message: "model_not_found" } }),
+          };
+        }
+        return {
+          status: 200,
+          headers: {},
+          body: JSON.stringify({
+            created: 1_700_000_000,
+            output_format: "png",
+            data: [{ b64_json: "iVBORw0KGgo=", revised_prompt: "glowing fox" }],
+          }),
+        };
+      },
+    }),
+  );
+  assertEquals(calls.map((c) => [c.url, c.body.model, c.body.size]), [
+    ["https://chatgpt.com/backend-api/codex/images/generations", "gpt-image-2", "1536x1024"],
+    ["https://chatgpt.com/backend-api/codex/images/generations", "gpt-image-1.5", "1536x1024"],
+  ]);
+  assert(generated.status === "completed");
+  assertEquals(generated.model, "gpt-image-1.5");
+  assertEquals(generated.images, [{
+    mediaType: "image/png",
+    dataBase64: "iVBORw0KGgo=",
+    revisedPrompt: "glowing fox",
+  }]);
+
+  // Reference images route to /images/edits with data URLs.
+  let editUrl = "";
+  let editBody: Record<string, unknown> = {};
+  const edited = await codexChannel.generateImage!(
+    {
+      resource: snapshot(draft.privateData),
+      request: {
+        prompt: "make it nighttime",
+        model: "gpt-image-2",
+        aspectRatio: "1:1",
+        size: null,
+        quality: null,
+        background: "transparent",
+        n: null,
+        referenceImages: [{ mediaType: "image/png", dataBase64: "AAAA" }],
+      },
+    },
+    context({
+      fetch: (url, init) => {
+        editUrl = url;
+        editBody = JSON.parse(init?.body ?? "{}") as Record<string, unknown>;
+        return {
+          status: 200,
+          headers: {},
+          body: JSON.stringify({
+            output_format: "webp",
+            data: [{ b64_json: "UklGRg==" }],
+          }),
+        };
+      },
+    }),
+  );
+  assertEquals(editUrl, "https://chatgpt.com/backend-api/codex/images/edits");
+  assertEquals(editBody.images, [{ image_url: "data:image/png;base64,AAAA" }]);
+  assertEquals(editBody.background, "transparent");
+  assert(edited.status === "completed");
+  assertEquals(edited.images[0].mediaType, "image/webp");
+});
+
+

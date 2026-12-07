@@ -209,6 +209,19 @@ export interface ProxySettingsInput {
   password?: string;
 }
 
+export type ImageGenerationMode = "off" | "auto" | "codex" | "antigravity";
+
+export interface ImageGenerationSettings {
+  mode: ImageGenerationMode;
+  codexModel: string;
+  antigravityModel: string;
+}
+
+export interface ImageGenerationStatus extends ImageGenerationSettings {
+  codexReady: boolean;
+  antigravityReady: boolean;
+}
+
 export type TabMode = "public" | "direct" | "custom";
 
 export interface TabSettings {
@@ -717,6 +730,8 @@ export const api = {
   setDesktopSettings: (settings: DesktopSettings) => request<DesktopSettings>("/settings/desktop", { method: "PUT", body: JSON.stringify(settings) }),
   commitSettings: (locale: Locale) => request<CommitSettingsView>("/settings/commit", { headers: { "accept-language": locale } }),
   setCommitSettings: (settings: CommitSettings) => request<CommitSettingsView>("/settings/commit", { method: "PUT", body: JSON.stringify(settings) }),
+  imageGenerationSettings: () => request<ImageGenerationStatus>("/settings/image-generation"),
+  setImageGenerationSettings: (settings: ImageGenerationSettings) => request<ImageGenerationStatus>("/settings/image-generation", { method: "PUT", body: JSON.stringify(settings) }),
   pricingSettings: () => request<TokenPricingSettings>("/settings/pricing"),
   setPricingSettings: (settings: TokenPricingSettings) => request<TokenPricingSettings>("/settings/pricing", { method: "PUT", body: JSON.stringify(settings) }),
 };

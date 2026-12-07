@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     cursor::protocol::proto::agent::v1 as pb,
+    image_gen::ImageGenerator,
     model::ToolCall,
     search::{WebFetch, WebSearch},
     store::Store,
@@ -142,10 +143,11 @@ pub(super) async fn resume_interaction(
     results: &ToolResultSender,
     search: &WebSearch,
     fetch: &WebFetch,
+    image_gen: &ImageGenerator,
     pending: PendingInteraction,
     response: &pb::InteractionResponse,
 ) -> Result<InteractionContinuation> {
-    interaction::resume(results, search, fetch, pending, response).await
+    interaction::resume(results, search, fetch, image_gen, pending, response).await
 }
 
 fn is_shell_tool(name: &str) -> bool {

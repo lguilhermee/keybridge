@@ -110,8 +110,8 @@ pub(crate) fn from_interaction(
                 (rejected.reason.clone(), true)
             }
             pb::generate_image_request_response::Result::Approved(_) => {
-                return Err(Error::Provider(
-                    "GenerateImage requires a configured server-side image executor".into(),
+                return Err(Error::Protocol(
+                    "GenerateImage approval is not a terminal tool result".into(),
                 ));
             }
         },
@@ -155,6 +155,55 @@ pub(crate) fn from_interaction(
                 "unexpected InteractionResponse for tool {}",
                 call.name
             )));
+        }
+    };
+    ToolCompletion::from_rendered(call, pending.started_at_ms, output, is_error, rendered)
+}
+
+pub(crate) fn complete_generate_image(
+    pending: PendingInteraction,
+    outcome: std::result::Result<crate::image_gen::CursorImageResult, String>,
+) -> Result<ToolCompletion> {
+    let call = &pending.call;
+    let mut rendered = interaction::render_tool_call(call, false)?;
+    let Some(pb::tool_call::Tool::GenerateImageToolCall(tool)) = rendered.tool.as_mut() else {
+        return Err(Error::Protocol(format!(
+            "tool {} is not GenerateImage",
+            call.name
+        )));
+    };
+    let (output, is_error) = match outcome {
+        Ok(generated) => {
+            let mut summary = format!(
+                "Generated image saved to {} using {}.",
+                generated.file_path, generated.model
+            );
+            if let Some(revised) = generated.revised_prompt.as_deref() {
+                let revised = revised.trim();
+                if !revised.is_empty() {
+                    summary.push_str("\n\n");
+                    summary.push_str(revised);
+                }
+            }
+            tool.result = Some(pb::GenerateImageResult {
+                result: Some(pb::generate_image_result::Result::Success(
+                    pb::GenerateImageSuccess {
+                        file_path: generated.file_path,
+                        image_data: generated.image_data,
+                    },
+                )),
+            });
+            (summary, false)
+        }
+        Err(error) => {
+            tool.result = Some(pb::GenerateImageResult {
+                result: Some(pb::generate_image_result::Result::Error(
+                    pb::GenerateImageError {
+                        error: error.clone(),
+                    },
+                )),
+            });
+            (error, true)
         }
     };
     ToolCompletion::from_rendered(call, pending.started_at_ms, output, is_error, rendered)
@@ -414,6 +463,7 @@ mod tests {
                 argument_error: None,
             },
             conversation_id: "conversation-a".into(),
+            workspace_root: None,
             started_at_ms: 1,
         }
     }

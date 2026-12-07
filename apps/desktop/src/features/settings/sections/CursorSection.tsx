@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import cursorIconUrl from "../../../shared/assets/icons/cursor.svg";
-import { api, type CommitSettingsView, type HeadroomStatus, type TabMode, type TabSettings } from "../../../shared/api";
+import {
+  api,
+  type CommitSettingsView,
+  type HeadroomStatus,
+  type ImageGenerationMode,
+  type ImageGenerationSettings,
+  type ImageGenerationStatus,
+  type TabMode,
+  type TabSettings,
+} from "../../../shared/api";
 import { commitPromptLocale } from "../../../i18n/runtime";
 import { useI18n } from "../../../i18n/store";
 import { useAppStore } from "../../../shared/store/appStore";
@@ -27,6 +36,7 @@ export function cursorGroups(): VirtualPageSection[] {
   return [
     { key: "tab", estimatedHeight: 120, content: <TabGroup /> },
     { key: "commit", estimatedHeight: 110, content: <CommitGroup /> },
+    { key: "image-generation", estimatedHeight: 200, content: <ImageGenerationGroup /> },
     { key: "refusal", estimatedHeight: 160, content: <RefusalFallbackGroup /> },
     { key: "headroom", estimatedHeight: 210, content: <HeadroomGroup /> },
   ];
@@ -449,3 +459,183 @@ function HeadroomGroup() {
     </div>}
   </SectionCard>;
 }
+
+const CODEX_IMAGE_MODELS = [
+  { value: "gpt-image-2", label: "gpt-image-2" },
+  { value: "gpt-image-1.5", label: "gpt-image-1.5" },
+  { value: "gpt-image-1", label: "gpt-image-1" },
+  { value: "gpt-image-1-mini", label: "gpt-image-1-mini" },
+];
+
+const ANTIGRAVITY_IMAGE_MODELS = [
+  { value: "gemini-nano-banana-2.1", label: "gemini-nano-banana-2.1" },
+  { value: "gemini-3.1-flash-image", label: "gemini-3.1-flash-image" },
+  { value: "gemini-3-pro-image", label: "gemini-3-pro-image" },
+];
+
+function ImageGenerationGroup() {
+  const message = useMessage();
+  const [status, setStatus] = useState<ImageGenerationStatus | null>(null);
+  const [draft, setDraft] = useState<ImageGenerationSettings>({
+    mode: "auto",
+    codexModel: "gpt-image-2",
+    antigravityModel: "gemini-nano-banana-2.1",
+  });
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    void api.imageGenerationSettings().then((next) => {
+      setStatus(next);
+      setDraft({
+        mode: next.mode,
+        codexModel: next.codexModel,
+        antigravityModel: next.antigravityModel,
+      });
+    }).catch((cause: unknown) => message(errorText(cause)));
+  }, [message]);
+
+  const edit = () => {
+    if (!status) return;
+    setDraft({
+      mode: status.mode,
+      codexModel: status.codexModel,
+      antigravityModel: status.antigravityModel,
+    });
+    setEditing(true);
+  };
+
+  const cancel = () => {
+    if (status) {
+      setDraft({
+        mode: status.mode,
+        codexModel: status.codexModel,
+        antigravityModel: status.antigravityModel,
+      });
+    }
+    setEditing(false);
+  };
+
+  const save = async () => {
+    try {
+      setSaving(true);
+      const saved = await api.setImageGenerationSettings(draft);
+      setStatus(saved);
+      setDraft({
+        mode: saved.mode,
+        codexModel: saved.codexModel,
+        antigravityModel: saved.antigravityModel,
+      });
+      setEditing(false);
+      message(t("Image generation settings saved"));
+    } catch (cause) {
+      message(errorText(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const modeLabel = (mode: ImageGenerationMode) => {
+    switch (mode) {
+      case "off": return t("Disabled");
+      case "codex": return t("ChatGPT Image (Codex)");
+      case "antigravity": return t("Google Nano Banana (Antigravity)");
+      default: return t("Auto (Codex or Antigravity)");
+    }
+  };
+
+  const action = editing ? (
+    <div className={styles.actions}>
+      <Button size="small" disabled={saving} onClick={cancel}>{t("Cancel")}</Button>
+      <Button variant="primary" size="small" disabled={saving} onClick={() => void save()}>
+        {saving ? t("Saving...") : t("Save")}
+      </Button>
+    </div>
+  ) : (
+    <button type="button" className={styles.textAction} disabled={!status} onClick={edit}>
+      {t("Edit")}
+    </button>
+  );
+
+  const codexOptions = CODEX_IMAGE_MODELS.some((option) => option.value === draft.codexModel)
+    ? CODEX_IMAGE_MODELS
+    : [...CODEX_IMAGE_MODELS, { value: draft.codexModel, label: draft.codexModel }];
+  const antigravityOptions = ANTIGRAVITY_IMAGE_MODELS.some((option) => option.value === draft.antigravityModel)
+    ? ANTIGRAVITY_IMAGE_MODELS
+    : [...ANTIGRAVITY_IMAGE_MODELS, { value: draft.antigravityModel, label: draft.antigravityModel }];
+
+  return (
+    <SectionCard title={t("Image generation")} action={action}>
+      <div className={styles.content}>
+        <div className={styles.row}>
+          <div className={styles.description}>
+            <strong>{t("Image backend")}</strong>
+            <small>{t("Use your connected ChatGPT or Google Antigravity subscription for Cursor GenerateImage and /byok/v1/images.")}</small>
+          </div>
+          {editing ? (
+            <div className={styles.control}>
+              <Select
+                ariaLabel={t("Image backend")}
+                value={draft.mode}
+                options={[
+                  { value: "auto", label: t("Auto (Codex or Antigravity)") },
+                  { value: "codex", label: t("ChatGPT Image (Codex)") },
+                  { value: "antigravity", label: t("Google Nano Banana (Antigravity)") },
+                  { value: "off", label: t("Disabled") },
+                ]}
+                onChange={(mode) => setDraft({ ...draft, mode: mode as ImageGenerationMode })}
+              />
+            </div>
+          ) : (
+            <span className={styles.value}>{status ? modeLabel(status.mode) : "..."}</span>
+          )}
+        </div>
+        <div className={styles.row}>
+          <div className={styles.description}>
+            <strong>{t("ChatGPT Image model")}</strong>
+            <small>
+              {status?.codexReady
+                ? t("Codex subscription ready")
+                : t("Connect a ChatGPT account in Providers to enable")}
+            </small>
+          </div>
+          {editing ? (
+            <div className={styles.control}>
+              <Select
+                ariaLabel={t("ChatGPT Image model")}
+                value={draft.codexModel}
+                options={codexOptions}
+                onChange={(codexModel) => setDraft({ ...draft, codexModel })}
+              />
+            </div>
+          ) : (
+            <span className={styles.value}>{status?.codexModel ?? "..."}</span>
+          )}
+        </div>
+        <div className={styles.row}>
+          <div className={styles.description}>
+            <strong>{t("Google Nano Banana model")}</strong>
+            <small>
+              {status?.antigravityReady
+                ? t("Antigravity subscription ready")
+                : t("Connect a Google Antigravity account in Providers to enable")}
+            </small>
+          </div>
+          {editing ? (
+            <div className={styles.control}>
+              <Select
+                ariaLabel={t("Google Nano Banana model")}
+                value={draft.antigravityModel}
+                options={antigravityOptions}
+                onChange={(antigravityModel) => setDraft({ ...draft, antigravityModel })}
+              />
+            </div>
+          ) : (
+            <span className={styles.value}>{status?.antigravityModel ?? "..."}</span>
+          )}
+        </div>
+      </div>
+    </SectionCard>
+  );
+}
+
