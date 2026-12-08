@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { api, type AntigravityHarnessStatus, type ClaudeCodeHarnessStatus, type CodexHarnessStatus, type Combo, type ComboInput, type CursorHarnessStatus, type Model, type ModelInput, type Overview, type ProviderDescriptor, type ProviderRuntimeStatus, type PortSettings, type RefusalFallback, type TokenPricingSettings } from "../api";
+import { api, type AntigravityHarnessStatus, type ClaudeCodeHarnessStatus, type CodexHarnessStatus, type Combo, type ComboInput, type CursorHarnessStatus, type DevinHarnessStatus, type Model, type ModelInput, type Overview, type ProviderDescriptor, type ProviderRuntimeStatus, type PortSettings, type RefusalFallback, type TokenPricingSettings } from "../api";
 import { applyTheme, isThemeId, type ThemeId } from "../theme/theme";
 
 export const DEFAULT_TOKEN_PRICING: TokenPricingSettings = {
@@ -29,6 +29,8 @@ export type AppSnapshot = {
   claudeCodeBusy: boolean;
   antigravityHarness: AntigravityHarnessStatus | null;
   antigravityBusy: boolean;
+  devinHarness: DevinHarnessStatus | null;
+  devinBusy: boolean;
   providerRuntime: ProviderRuntimeStatus | null;
   providers: ProviderDescriptor[];
 };
@@ -73,6 +75,8 @@ let snapshot: AppSnapshot = {
   claudeCodeBusy: false,
   antigravityHarness: null,
   antigravityBusy: false,
+  devinHarness: null,
+  devinBusy: false,
   providerRuntime: null,
   providers: [],
 };
@@ -103,7 +107,7 @@ export const appStore = {
   async refresh() {
     update({ busy: true, error: null });
     try {
-      const [models, combos, refusalFallbacks, overview, settings, ports, pricing, cursorHarness, codexHarness, claudeCodeHarness, antigravityHarness, providerRuntime, providers] = await Promise.all([
+      const [models, combos, refusalFallbacks, overview, settings, ports, pricing, cursorHarness, codexHarness, claudeCodeHarness, antigravityHarness, devinHarness, providerRuntime, providers] = await Promise.all([
         api.models(),
         api.combos(),
         api.refusalFallbacks(),
@@ -115,10 +119,11 @@ export const appStore = {
         api.codexHarness(),
         api.claudeCodeHarness(),
         api.antigravityHarness(),
+        api.devinHarness(),
         api.providerRuntime(),
         api.providers(),
       ]);
-      update({ models, combos, refusalFallbacks, overview, detailed: settings.detailed, ports, pricing, cursorHarness, codexHarness, claudeCodeHarness, antigravityHarness, providerRuntime, providers });
+      update({ models, combos, refusalFallbacks, overview, detailed: settings.detailed, ports, pricing, cursorHarness, codexHarness, claudeCodeHarness, antigravityHarness, devinHarness, providerRuntime, providers });
     } catch (cause) {
       update({ error: cause instanceof Error ? cause.message : String(cause) });
     } finally {
@@ -254,6 +259,12 @@ export const appStore = {
     try { update({ antigravityHarness: await api.setAntigravityModels(selectedModels) }); }
     catch (cause) { update({ error: cause instanceof Error ? cause.message : String(cause) }); }
     finally { update({ antigravityBusy: false }); }
+  },
+  async setDevinEnabled(enabled: boolean) {
+    update({ devinBusy: true, error: null });
+    try { update({ devinHarness: await api.setDevinEnabled(enabled) }); }
+    catch (cause) { update({ error: cause instanceof Error ? cause.message : String(cause) }); }
+    finally { update({ devinBusy: false }); }
   },
   async createModels(models: ModelInput[]) {
     update({ cursorBusy: true, error: null });

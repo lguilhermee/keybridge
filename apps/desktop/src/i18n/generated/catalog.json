@@ -46,7 +46,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 619,
+          "line": 621,
           "column": 19
         }
       ]
@@ -118,6 +118,11 @@
           "file": "features/settings/sections/CursorSection.tsx",
           "line": 572,
           "column": 22
+        },
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 578,
+          "column": 28
         }
       ]
     },
@@ -171,19 +176,29 @@
           "column": 51
         },
         {
+          "file": "features/devin/DevinPage.tsx",
+          "line": 17,
+          "column": 51
+        },
+        {
           "file": "shell/IconRail.tsx",
-          "line": 39,
+          "line": 41,
           "column": 74
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 45,
+          "line": 47,
           "column": 90
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 51,
+          "line": 53,
           "column": 92
+        },
+        {
+          "file": "shell/IconRail.tsx",
+          "line": 59,
+          "column": 74
         }
       ]
     },
@@ -206,22 +221,22 @@
       "refs": [
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 173,
+          "line": 175,
           "column": 21
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 188,
+          "line": 190,
           "column": 25
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 59,
+          "line": 67,
           "column": 31
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 60,
+          "line": 68,
           "column": 65
         }
       ]
@@ -255,8 +270,13 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 594,
+          "line": 595,
           "column": 22
+        },
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 605,
+          "column": 28
         }
       ]
     },
@@ -1034,6 +1054,18 @@
         }
       ]
     },
+    "17f9d057362d5a86": {
+      "source": "Devin Desktop settings file",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/devin/DevinPage.tsx",
+          "line": 39,
+          "column": 18
+        }
+      ]
+    },
     "18216b490497e3ef": {
       "source": "Cache hit rate {rate}",
       "kind": "template",
@@ -1055,7 +1087,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 619,
+          "line": 628,
           "column": 21
         }
       ]
@@ -1544,19 +1576,29 @@
           "column": 7
         },
         {
+          "file": "features/devin/DevinPage.tsx",
+          "line": 16,
+          "column": 7
+        },
+        {
           "file": "shell/IconRail.tsx",
-          "line": 39,
+          "line": 41,
           "column": 57
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 45,
+          "line": 47,
           "column": 73
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 51,
+          "line": 53,
           "column": 75
+        },
+        {
+          "file": "shell/IconRail.tsx",
+          "line": 59,
+          "column": 57
         }
       ]
     },
@@ -1668,7 +1710,7 @@
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 33,
+          "line": 35,
           "column": 73
         }
       ]
@@ -1980,6 +2022,18 @@
           "file": "features/settings/sections/CursorSection.tsx",
           "line": 432,
           "column": 17
+        }
+      ]
+    },
+    "2f0d5bac95110e58": {
+      "source": "Devin CLI credentials file",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/devin/DevinPage.tsx",
+          "line": 43,
+          "column": 18
         }
       ]
     },
@@ -2339,6 +2393,18 @@
         }
       ]
     },
+    "3779b1b4fbe79dae": {
+      "source": "Devin is using its own settings until a model is added on the Providers page.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/devin/DevinPage.tsx",
+          "line": 28,
+          "column": 13
+        }
+      ]
+    },
     "37dfc7b43173db9d": {
       "source": "Use system language",
       "kind": "text",
@@ -2684,6 +2750,18 @@
         }
       ]
     },
+    "437d21df5cd5c4fe": {
+      "source": "Devin Desktop reloads bundled ACP agents automatically when its settings file changes; start a new session or reload the window to refresh the model picker.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/devin/DevinPage.tsx",
+          "line": 51,
+          "column": 12
+        }
+      ]
+    },
     "43f9deff98e8d5d8": {
       "source": "Unable to load calls",
       "kind": "text",
@@ -2761,7 +2839,7 @@
       "refs": [
         {
           "file": "shell/IconRail.tsx",
-          "line": 58,
+          "line": 66,
           "column": 51
         }
       ]
@@ -3222,7 +3300,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 618,
+          "line": 620,
           "column": 19
         }
       ]
@@ -3436,6 +3514,18 @@
         }
       ]
     },
+    "55a879b8685312df": {
+      "source": "Disconnect Devin",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/devin/DevinPage.tsx",
+          "line": 14,
+          "column": 28
+        }
+      ]
+    },
     "55bb801cfba8343d": {
       "source": "Combo",
       "kind": "text",
@@ -3462,6 +3552,18 @@
           "file": "features/settings/sections/UsageDataSection.tsx",
           "line": 251,
           "column": 24
+        }
+      ]
+    },
+    "55f49266c7827322": {
+      "source": "Connect Devin",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/devin/DevinPage.tsx",
+          "line": 14,
+          "column": 52
         }
       ]
     },
@@ -3547,7 +3649,7 @@
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 33,
+          "line": 35,
           "column": 56
         }
       ]
@@ -4499,6 +4601,11 @@
           "file": "features/codex/CodexPage.tsx",
           "line": 17,
           "column": 36
+        },
+        {
+          "file": "features/devin/DevinPage.tsx",
+          "line": 17,
+          "column": 36
         }
       ]
     },
@@ -4657,12 +4764,12 @@
       "refs": [
         {
           "file": "shared/store/appStore.ts",
-          "line": 295,
+          "line": 306,
           "column": 23
         },
         {
           "file": "shared/store/appStore.ts",
-          "line": 302,
+          "line": 313,
           "column": 25
         }
       ]
@@ -4698,22 +4805,22 @@
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 84,
+          "line": 86,
           "column": 54
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 87,
+          "line": 89,
           "column": 14
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 56,
+          "line": 64,
           "column": 47
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 56,
+          "line": 64,
           "column": 92
         }
       ]
@@ -4740,7 +4847,7 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 583,
+          "line": 584,
           "column": 42
         },
         {
@@ -4853,6 +4960,30 @@
         }
       ]
     },
+    "778d23a86da31303": {
+      "source": "Thinking-capable models are grouped into Devin's native Reasoning Effort selector.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/devin/DevinPage.tsx",
+          "line": 53,
+          "column": 12
+        }
+      ]
+    },
+    "787690be9e0ceadb": {
+      "source": "Devin connection",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/devin/DevinPage.tsx",
+          "line": 20,
+          "column": 36
+        }
+      ]
+    },
     "78a4b23f37b2cc2e": {
       "source": "Models offered to Antigravity",
       "kind": "text",
@@ -4942,7 +5073,7 @@
       "refs": [
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 187,
+          "line": 189,
           "column": 26
         }
       ]
@@ -4997,7 +5128,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 685,
+          "line": 694,
           "column": 43
         }
       ]
@@ -5046,7 +5177,7 @@
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 69,
+          "line": 77,
           "column": 18
         }
       ]
@@ -5592,7 +5723,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 598,
+          "line": 599,
           "column": 19
         }
       ]
@@ -5852,33 +5983,28 @@
       "refs": [
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 77,
+          "line": 78,
           "column": 35
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 78,
-          "column": 32
-        },
-        {
-          "file": "shell/CommandPalette.tsx",
           "line": 79,
-          "column": 36
+          "column": 32
         },
         {
           "file": "shell/CommandPalette.tsx",
           "line": 80,
-          "column": 33
+          "column": 36
         },
         {
           "file": "shell/CommandPalette.tsx",
           "line": 81,
-          "column": 32
+          "column": 33
         },
         {
           "file": "shell/CommandPalette.tsx",
           "line": 82,
-          "column": 38
+          "column": 32
         },
         {
           "file": "shell/CommandPalette.tsx",
@@ -5888,6 +6014,16 @@
         {
           "file": "shell/CommandPalette.tsx",
           "line": 84,
+          "column": 38
+        },
+        {
+          "file": "shell/CommandPalette.tsx",
+          "line": 85,
+          "column": 32
+        },
+        {
+          "file": "shell/CommandPalette.tsx",
+          "line": 86,
           "column": 35
         }
       ]
@@ -6001,6 +6137,11 @@
         },
         {
           "file": "features/codex/CodexPage.tsx",
+          "line": 22,
+          "column": 18
+        },
+        {
+          "file": "features/devin/DevinPage.tsx",
           "line": 22,
           "column": 18
         },
@@ -6160,7 +6301,7 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 582,
+          "line": 583,
           "column": 50
         }
       ]
@@ -6212,6 +6353,18 @@
           "file": "features/overview/metrics/OverviewMetrics.tsx",
           "line": 92,
           "column": 5
+        }
+      ]
+    },
+    "971d4528ec65b9b3": {
+      "source": "Local Connect-RPC endpoint",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/devin/DevinPage.tsx",
+          "line": 35,
+          "column": 18
         }
       ]
     },
@@ -6307,17 +6460,17 @@
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 79,
+          "line": 80,
           "column": 55
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 95,
+          "line": 97,
           "column": 14
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 30,
+          "line": 32,
           "column": 34
         }
       ]
@@ -6601,7 +6754,7 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 581,
+          "line": 582,
           "column": 44
         }
       ]
@@ -6751,7 +6904,7 @@
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 199,
+          "line": 201,
           "column": 49
         }
       ]
@@ -6943,7 +7096,7 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 580,
+          "line": 581,
           "column": 43
         }
       ]
@@ -7153,6 +7306,11 @@
       "refs": [
         {
           "file": "features/claude-code/ClaudeCodePage.tsx",
+          "line": 31,
+          "column": 18
+        },
+        {
+          "file": "features/devin/DevinPage.tsx",
           "line": 31,
           "column": 18
         }
@@ -7500,12 +7658,12 @@
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 78,
+          "line": 79,
           "column": 51
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 29,
+          "line": 31,
           "column": 30
         }
       ]
@@ -7671,6 +7829,18 @@
         }
       ]
     },
+    "bcb1dc7fe1c51c8d": {
+      "source": "No Devin config folder was found on this computer. It is created when you connect.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/devin/DevinPage.tsx",
+          "line": 47,
+          "column": 40
+        }
+      ]
+    },
     "beab29d1bba2df02": {
       "source": "{count} overrides",
       "kind": "template",
@@ -7795,7 +7965,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 597,
+          "line": 598,
           "column": 19
         }
       ]
@@ -8298,12 +8468,12 @@
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 102,
+          "line": 104,
           "column": 14
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 110,
+          "line": 112,
           "column": 14
         }
       ]
@@ -8464,12 +8634,12 @@
         },
         {
           "file": "shell/CommandPalette.tsx",
-          "line": 77,
+          "line": 78,
           "column": 54
         },
         {
           "file": "shell/IconRail.tsx",
-          "line": 28,
+          "line": 30,
           "column": 25
         }
       ]
@@ -8519,6 +8689,18 @@
           "file": "features/settings/sections/RefusalFallbackGroup.tsx",
           "line": 448,
           "column": 16
+        }
+      ]
+    },
+    "d4ff6e9a6a13fcc3": {
+      "source": "Your previous Devin Desktop agent environment and CLI credentials are preserved and restored when you disconnect or Keybridge stops.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/devin/DevinPage.tsx",
+          "line": 54,
+          "column": 12
         }
       ]
     },
@@ -8589,7 +8771,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 680,
+          "line": 689,
           "column": 43
         }
       ]
@@ -8641,7 +8823,7 @@
       "refs": [
         {
           "file": "App.tsx",
-          "line": 83,
+          "line": 85,
           "column": 21
         }
       ]
@@ -9042,6 +9224,18 @@
           "file": "features/providers/ProvidersPage.tsx",
           "line": 193,
           "column": 57
+        }
+      ]
+    },
+    "e32bcc242088849d": {
+      "source": "Devin is using its own settings until Keybridge finishes starting.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/devin/DevinPage.tsx",
+          "line": 27,
+          "column": 13
         }
       ]
     },
@@ -9650,8 +9844,13 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 615,
+          "line": 617,
           "column": 22
+        },
+        {
+          "file": "features/settings/sections/CursorSection.tsx",
+          "line": 627,
+          "column": 28
         }
       ]
     },
@@ -9918,6 +10117,18 @@
         }
       ]
     },
+    "fe5a3da06c0e666d": {
+      "source": "Devin runs its full local harness (tools, MCP servers, compaction, subagents, summarizer, and codemaps) while routing model inference through Keybridge over local Connect-RPC.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/devin/DevinPage.tsx",
+          "line": 52,
+          "column": 12
+        }
+      ]
+    },
     "feebd68445bd049a": {
       "source": "Hide sensitive content",
       "kind": "text",
@@ -9961,7 +10172,7 @@
       "refs": [
         {
           "file": "shell/IconRail.tsx",
-          "line": 56,
+          "line": 64,
           "column": 66
         }
       ]

@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import antigravityIconUrl from "../shared/assets/icons/antigravity.svg";
 import cursorIconUrl from "../shared/assets/icons/cursor.svg";
+import devinIconUrl from "../shared/assets/icons/devin.svg";
 import { configuredProviderModels } from "../shared/api";
 import { useAppStore } from "../shared/store/appStore";
 import { Icon } from "../shared/ui/Icon";
@@ -81,6 +82,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     { id: "page-codex", group: t("Pages"), label: "Codex", icon: openAiIcon, run: go("/codex") },
     { id: "page-claude-code", group: t("Pages"), label: "Claude Code", icon: claudeIcon, run: go("/claude-code") },
     { id: "page-antigravity", group: t("Pages"), label: "Antigravity", icon: antigravityIconUrl, run: go("/antigravity") },
+    { id: "page-devin", group: t("Pages"), label: "Devin", icon: devinIconUrl, run: go("/devin") },
     { id: "page-settings", group: t("Pages"), label: t("Settings"), icon: settingsIcon, run: go("/settings") },
     ...settingsSectionIds.map((section) => ({
       id: `section-${section}`,

@@ -161,6 +161,15 @@ export interface AntigravityHarnessStatus {
   model: string | null;
 }
 
+export interface DevinHarnessStatus {
+  integration: IntegrationState;
+  installed: boolean;
+  config_path: string;
+  credentials_path: string;
+  configured_models: number;
+  endpoint_url: string | null;
+}
+
 export interface PortSettings {
   proxy_port: number;
   service_port: number;
@@ -694,6 +703,8 @@ export const api = {
   antigravityHarness: () => request<AntigravityHarnessStatus>("/harness/antigravity/status"),
   setAntigravityEnabled: (enabled: boolean) => request<AntigravityHarnessStatus>("/harness/antigravity/enabled", { method: "PUT", body: JSON.stringify({ enabled }) }),
   setAntigravityModels: (selected_models: string[]) => request<AntigravityHarnessStatus>("/harness/antigravity/models", { method: "PUT", body: JSON.stringify({ selected_models }) }),
+  devinHarness: () => request<DevinHarnessStatus>("/harness/devin/status"),
+  setDevinEnabled: (enabled: boolean) => request<DevinHarnessStatus>("/harness/devin/enabled", { method: "PUT", body: JSON.stringify({ enabled }) }),
   calls: (query: CallQuery = {}) => {
     const params = new URLSearchParams();
     if (query.status) params.set("status", query.status);

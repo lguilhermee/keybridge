@@ -7,6 +7,8 @@
 mod catalog;
 mod config;
 
+pub(crate) use catalog::resolve_builtin_model;
+
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
 use parking_lot::RwLock;

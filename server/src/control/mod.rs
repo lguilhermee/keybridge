@@ -282,6 +282,14 @@ pub fn api_router(service: ControlService) -> Router {
             "/__byok-api__/api/harness/antigravity/models",
             put(harness::set_antigravity_models),
         )
+        .route(
+            "/__byok-api__/api/harness/devin/status",
+            get(harness::devin_status),
+        )
+        .route(
+            "/__byok-api__/api/harness/devin/enabled",
+            put(harness::set_devin_enabled),
+        )
         .with_state(service)
         .layer(desktop_cors())
 }

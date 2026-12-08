@@ -4,7 +4,7 @@ use axum::{extract::State, Json};
 use crate::{
     local_app::{
         AntigravityHarnessStatus, ClaudeCodeHarnessStatus, CodexHarnessStatus, CursorHarnessStatus,
-        SetEnabled,
+        DevinHarnessStatus, SetEnabled,
     },
     Result,
 };
@@ -76,6 +76,21 @@ pub async fn set_antigravity_models(
             .antigravity_harness()
             .set_models(input.selected_models)
             .await?,
+    ))
+}
+
+pub async fn devin_status(
+    State(service): State<ControlService>,
+) -> Result<Json<DevinHarnessStatus>> {
+    Ok(Json(service.devin_harness().status().await?))
+}
+
+pub async fn set_devin_enabled(
+    State(service): State<ControlService>,
+    Json(input): Json<SetEnabled>,
+) -> Result<Json<DevinHarnessStatus>> {
+    Ok(Json(
+        service.devin_harness().set_enabled(input.enabled).await?,
     ))
 }
 

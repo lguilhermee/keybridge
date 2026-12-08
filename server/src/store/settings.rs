@@ -16,6 +16,7 @@ const EXTERNAL_API_SETTINGS_KEY: &str = "external_api";
 const CODEX_TAKEOVER_KEY: &str = "codex_takeover";
 const CLAUDE_CODE_TAKEOVER_KEY: &str = "claude_code_takeover";
 const ANTIGRAVITY_TAKEOVER_KEY: &str = "antigravity_takeover";
+const DEVIN_TAKEOVER_KEY: &str = "devin_takeover";
 const HEADROOM_SETTINGS_KEY: &str = "headroom";
 const IMAGE_GENERATION_SETTINGS_KEY: &str = "image_generation";
 
@@ -125,6 +126,35 @@ pub struct AntigravityTakeover {
 pub struct AntigravitySelection {
     pub gateway: Option<serde_json::Value>,
     pub models: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct DevinTakeover {
+    pub enabled: bool,
+    #[serde(default)]
+    pub previous: Option<DevinSelection>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct DevinSelection {
+    /// Whether `devin.acp.agentEnv` existed in Devin Desktop `User/settings.json`.
+    #[serde(default)]
+    pub had_agent_env: bool,
+    /// Per-agent previous state of `WINDSURF_API_SERVER_URL` (`None` if key was absent).
+    #[serde(default)]
+    pub agent_env_urls: std::collections::BTreeMap<String, Option<serde_json::Value>>,
+    /// Per-agent whether the agent entry object existed inside `devin.acp.agentEnv`.
+    #[serde(default)]
+    pub agent_env_existed: std::collections::BTreeMap<String, bool>,
+    /// Previous `api_server_url` from Devin CLI `credentials.toml`.
+    #[serde(default)]
+    pub credentials_api_server_url: Option<String>,
+    /// Previous `windsurf_api_key` from Devin CLI `credentials.toml` (only recorded if we wrote one).
+    #[serde(default)]
+    pub credentials_api_key_written: bool,
+    /// Whether `credentials.toml` existed before Keybridge connected.
+    #[serde(default)]
+    pub credentials_existed: bool,
 }
 
 /// Optional per-model price overrides keyed by the upstream `model_id` seen on
@@ -480,6 +510,32 @@ impl Store {
             "INSERT INTO service_settings(setting_key, value_json, updated_at_ms) VALUES (?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms",
         )
         .bind(ANTIGRAVITY_TAKEOVER_KEY)
+        .bind(value_json)
+        .bind(now_ms())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn devin_takeover(&self) -> Result<DevinTakeover> {
+        let value = sqlx::query_scalar::<_, String>(
+            "SELECT value_json FROM service_settings WHERE setting_key = ?",
+        )
+        .bind(DEVIN_TAKEOVER_KEY)
+        .fetch_optional(&self.pool)
+        .await?;
+        value
+            .map(|value| serde_json::from_str(&value).map_err(Into::into))
+            .unwrap_or_else(|| Ok(DevinTakeover::default()))
+    }
+
+    pub(crate) async fn set_devin_takeover(&self, takeover: &DevinTakeover) -> Result<()> {
+        let value_json = serde_json::to_string(takeover)?;
+        let _write = self.writes.lock().await;
+        sqlx::query(
+            "INSERT INTO service_settings(setting_key, value_json, updated_at_ms) VALUES (?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms",
+        )
+        .bind(DEVIN_TAKEOVER_KEY)
         .bind(value_json)
         .bind(now_ms())
         .execute(&self.pool)

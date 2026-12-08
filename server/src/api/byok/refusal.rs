@@ -106,7 +106,7 @@ impl Fallback {
 }
 
 /// The converted route uses the same decision, without parsing native JSON/SSE.
-pub(super) fn stream(
+pub(crate) fn stream(
     protocol: Arc<dyn Protocol>,
     mut invocation: ModelInvocation,
     cancellation: CancellationToken,

@@ -179,7 +179,7 @@ fn group_provider_models(
         .collect()
 }
 
-pub(crate) async fn list(store: &Store, providers: &ProviderRegistry) -> Result<Vec<ListedModel>> {
+pub(crate) async fn list_store_only(store: &Store) -> Result<Vec<ListedModel>> {
     let mut models = Vec::new();
     let mut ids = HashSet::new();
     for (model, group, provider_name) in group_configured_models(store.models().await?) {
@@ -198,6 +198,12 @@ pub(crate) async fn list(store: &Store, providers: &ProviderRegistry) -> Result<
             });
         }
     }
+    Ok(models)
+}
+
+pub(crate) async fn list(store: &Store, providers: &ProviderRegistry) -> Result<Vec<ListedModel>> {
+    let mut models = list_store_only(store).await?;
+    let mut ids: HashSet<String> = models.iter().map(|model| model.public_id.clone()).collect();
     for model in group_provider_models(providers.configured_models().await) {
         let public_id = format!(
             "provider:{}:{}/{}",

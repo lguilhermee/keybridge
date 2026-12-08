@@ -5,6 +5,7 @@ import {
   type CodexHarnessStatus,
   type ClaudeCodeHarnessStatus,
   type CursorHarnessStatus,
+  type DevinHarnessStatus,
   type ExternalApiSettings,
   type ImageGenerationSettings,
   type ImageGenerationStatus,
@@ -131,6 +132,15 @@ let antigravityStatus: AntigravityHarnessStatus = {
   model: null,
 };
 
+let devinStatus: DevinHarnessStatus = {
+  integration: "disabled",
+  installed: true,
+  config_path: "~/Library/Application Support/Devin/User/settings.json",
+  credentials_path: "~/.config/devin/credentials.toml",
+  configured_models: models.length,
+  endpoint_url: null,
+};
+
 let detailed = true;
 let portSettings = { proxy_port: 0, service_port: 0 };
 let externalApiSettings: ExternalApiSettings = { enabled: false, api_key: "" };
@@ -247,6 +257,16 @@ export function installDemoApi() {
       used_slots: Math.min(offered * 4, 32),
     };
     return json(antigravityStatus);
+  }
+  if (path === "/harness/devin/status") return json(devinStatus);
+  if (path === "/harness/devin/enabled") {
+    const enabled = Boolean((body as { enabled?: unknown } | null)?.enabled);
+    devinStatus = {
+      ...devinStatus,
+      integration: enabled ? "enabled" : "disabled",
+      endpoint_url: enabled ? "http://127.0.0.1:4321" : null,
+    };
+    return json(devinStatus);
   }
     if (path === "/settings/observability" && method === "GET") return json({ detailed });
     if (path === "/settings/observability") {

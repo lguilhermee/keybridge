@@ -184,8 +184,8 @@ pub(super) fn session_id(headers: &HeaderMap, body: &Value) -> Option<String> {
 fn apply_selected_settings(protocol: ApiProtocol, body: &Value, model: &mut ModelSpec) {
     let effort = match protocol {
         ApiProtocol::Chat => body
-            .get("reasoning_effort")
-            .or_else(|| body.pointer("/extra_body/google/thinking_config/thinking_level")),
+            .pointer("/extra_body/google/thinking_config/thinking_level")
+            .or_else(|| body.get("reasoning_effort")),
         ApiProtocol::Responses => body
             .get("reasoning")
             .and_then(|reasoning| reasoning.get("effort")),
@@ -197,9 +197,13 @@ fn apply_selected_settings(protocol: ApiProtocol, body: &Value, model: &mut Mode
     .map(str::trim)
     .filter(|effort| !effort.is_empty() && !effort.eq_ignore_ascii_case("none"));
     if let Some(effort) = effort {
+        let normalized = match effort.to_ascii_lowercase().as_str() {
+            "extra_high" | "extra" => "xhigh".to_owned(),
+            other => other.to_owned(),
+        };
         model.reasoning = ReasoningSpec {
             enabled: true,
-            effort: Some(effort.to_ascii_lowercase()),
+            effort: Some(normalized),
         };
     }
     if matches!(protocol, ApiProtocol::Chat) && !model.reasoning.enabled {

@@ -2,6 +2,7 @@
 
 pub mod byok;
 pub mod cursor;
+pub mod devin;
 mod router;
 
 pub use router::router;

@@ -30,8 +30,10 @@ use crate::{
 use self::protocol::ApiProtocol;
 pub use direct::NativeForwarder;
 pub(crate) use models::{
-    configured_provider_name, list as public_models, provider_tag, ListedModel as PublicModel,
+    configured_provider_name, list as public_models, list_store_only as store_public_models,
+    provider_tag, ListedModel as PublicModel,
 };
+pub(crate) use refusal::stream as refusal_stream;
 
 #[derive(Clone)]
 struct ApiState {
@@ -118,7 +120,7 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 /// Splits an effort-tagged external model ID (`<base>@low|medium|high|xhigh|max`),
 /// used by harnesses like Antigravity whose model picker encodes thinking effort
 /// via variant model IDs.
-fn split_effort_variant(model_id: &str) -> Option<(&str, &'static str)> {
+pub(crate) fn split_effort_variant(model_id: &str) -> Option<(&str, &'static str)> {
     let (base, suffix) = model_id.rsplit_once('@')?;
     if base.is_empty() {
         return None;
@@ -197,10 +199,19 @@ async fn generate(
             models
                 .iter()
                 .find(|model| model.public_id == base)
-                .map(|model| (model, effort))
+                .map(|model| (model, Some(effort)))
         }) {
-            Some((model, effort)) => (model, Some(effort)),
-            None => return api_error(StatusCode::NOT_FOUND, "model not found"),
+            Some(found) => found,
+            None => {
+                match crate::local_app::resolve_antigravity_builtin_model(&models, public_model_id)
+                {
+                    Some(found) => found,
+                    None => {
+                        tracing::warn!(model = %public_model_id, "external API model not found");
+                        return api_error(StatusCode::NOT_FOUND, "model not found");
+                    }
+                }
+            }
         },
     };
     let fallback = match state.store.refusal_fallback_map().await {

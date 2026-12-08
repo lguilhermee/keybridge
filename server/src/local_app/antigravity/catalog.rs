@@ -1,31 +1,222 @@
 //! Builds the `models` block for Antigravity's native gateway configuration.
 //!
-//! Antigravity maps custom gateway models onto at most 32 reserved `Model` enum
-//! placeholders (`gateway.buildResponseFromAdminModelList`). Its Hub UI groups
-//! sibling entries whose `displayName` shares a base and ends in `(Low)`,
-//! `(Medium)`, `(High)`, `(XHigh)`, or `(Max)` into a single model row with a
-//! native Thinking Mode selector, and `/swarm` (`native_swarm`) requires unique
-//! display names across all entries.
+//! Reverse-engineered from Antigravity 2.38.0 (`language_server.exe` + Hub `main.js`):
+//! - `gateway.buildResponseFromAdminModelList` uses two distinct `Model` enum pools:
+//!   1. Built-in `geminimodels` slugs (`gemini-4-neon-{low,medium,high,xhigh}`, etc.) keep their
+//!      built-in `Model` enum and consume **0** custom placeholder slots.
+//!   2. All other model IDs allocate from 32 hardcoded custom placeholder slots (`0x536..0x555`);
+//!      any custom entry beyond 32 is skipped by Antigravity.
+//! - Hub `main.js` (`Vkc`/`Qkc`/`XCd`) collapses sibling entries whose `displayName` shares a base
+//!   and ends in `(Low)`, `(Medium)`, `(High)`, `(XHigh)`, or `(Max)` into a single model row with
+//!   a native right-hand `Thinking effort` submenu, and `/swarm` requires unique display names.
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
 use crate::api::byok::PublicModel;
 
-/// Maximum custom gateway model entries Antigravity accepts before skipping extras
-/// to avoid `Model` placeholder enum collisions.
+/// Maximum custom gateway placeholder entries Antigravity accepts (`0x536..0x555`, 32 slots)
+/// before skipping extras to avoid `Model` enum collisions.
 pub(super) const MAX_GATEWAY_MODELS: usize = 32;
 
-const DEFAULT_CONTEXT_WINDOW: u64 = 200_000;
-const DEFAULT_MAX_OUTPUT_TOKENS: u64 = 65_536;
+const DEFAULT_CONTEXT_WINDOW: u64 = 1_000_000;
+const DEFAULT_MAX_OUTPUT_TOKENS: u64 = 128_000;
 
-/// Canonical Antigravity UI thinking effort suffixes (`R8b` in Hub `main.js`).
+/// Canonical Antigravity UI thinking effort suffixes (`Nkc`/`Qkc` in Hub `main.js`).
 const ANTIGRAVITY_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+const ANTIGRAVITY_PROVIDER_PREFIX: &str =
+    "provider:dev.cursorbyok.providers.antigravity-auth:antigravity/";
+
+/// Built-in Gemini model families recognized by `geminimodels.LookupModelInfo` in
+/// Antigravity 2.38.0 (`language_server.exe`), each backed by its own built-in `Model`
+/// enum values outside the 32 custom gateway placeholder slots.
+#[derive(Clone, Copy)]
+struct BuiltinGeminiFamily {
+    id: &'static str,
+    efforts: &'static [&'static str],
+}
+
+const BUILTIN_GEMINI_FAMILIES: &[BuiltinGeminiFamily] = &[
+    BuiltinGeminiFamily {
+        id: "gemini-4-neon",
+        efforts: &["low", "medium", "high", "xhigh"],
+    },
+    BuiltinGeminiFamily {
+        id: "gemini-4-carbon",
+        efforts: &["low", "medium", "high"],
+    },
+    BuiltinGeminiFamily {
+        id: "gemini-4-hydrogen",
+        efforts: &["low", "medium", "high", "xhigh"],
+    },
+    BuiltinGeminiFamily {
+        id: "gemini-4-argon",
+        efforts: &["low", "medium", "high"],
+    },
+    BuiltinGeminiFamily {
+        id: "gemini-3.8-flash",
+        efforts: &["low", "medium", "high"],
+    },
+    BuiltinGeminiFamily {
+        id: "gemini-3.7-flash",
+        efforts: &["low", "medium", "high"],
+    },
+    BuiltinGeminiFamily {
+        id: "gemini-3.6-flash",
+        efforts: &["low", "medium", "high"],
+    },
+    BuiltinGeminiFamily {
+        id: "gemini-3.1-pro",
+        efforts: &["low", "high"],
+    },
+    BuiltinGeminiFamily {
+        id: "gemini-3.1-flash-lite-preview",
+        efforts: &[],
+    },
+    BuiltinGeminiFamily {
+        id: "gemini-3.1-flash-image",
+        efforts: &[],
+    },
+];
 
 pub(super) struct RenderedCatalog {
     pub models_value: Value,
     pub offered_models: usize,
+    /// Number of custom gateway placeholder slots consumed (out of `MAX_GATEWAY_MODELS = 32`).
+    /// Built-in `geminimodels` variants consume 0 custom placeholder slots.
     pub used_slots: usize,
+}
+
+/// Resolves an Antigravity built-in Gemini wire ID (e.g. `"gemini-4-neon-high"` or bare
+/// `"gemini-4-neon"`, as emitted by `geminimodels` / `codeassistclient.vertexModelID`) back
+/// to the canonical Google/Antigravity model configured in Keybridge plus any effort override.
+pub(crate) fn resolve_builtin_model<'a>(
+    models: &'a [PublicModel],
+    requested_id: &str,
+) -> Option<(&'a PublicModel, Option<&'static str>)> {
+    let mut trimmed = requested_id.trim();
+    if let Some(rest) = strip_prefix_ignore_ascii_case(trimmed, "publishers/google/models/") {
+        trimmed = rest;
+    } else if let Some(rest) = strip_prefix_ignore_ascii_case(trimmed, "models/") {
+        trimmed = rest;
+    }
+    let (family, effort) = parse_builtin_wire_id(trimmed)?;
+    let target_model = find_builtin_owner(models, family.id)?;
+    Some((target_model, effort))
+}
+
+fn parse_builtin_wire_id(
+    wire_id: &str,
+) -> Option<(&'static BuiltinGeminiFamily, Option<&'static str>)> {
+    for family in BUILTIN_GEMINI_FAMILIES {
+        if wire_id.eq_ignore_ascii_case(family.id) {
+            return Some((family, None));
+        }
+        if let Some(rest) = strip_prefix_ignore_ascii_case(wire_id, family.id) {
+            if let Some(suffix) = rest.strip_prefix('-') {
+                if let Some(&effort) = family
+                    .efforts
+                    .iter()
+                    .find(|candidate| candidate.eq_ignore_ascii_case(suffix))
+                {
+                    return Some((family, Some(effort)));
+                }
+                if suffix.eq_ignore_ascii_case("preview")
+                    || suffix.eq_ignore_ascii_case("preview-customtools")
+                {
+                    return Some((family, None));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn strip_prefix_ignore_ascii_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    if value.len() < prefix.len() || !value.is_char_boundary(prefix.len()) {
+        return None;
+    }
+    let (head, tail) = value.split_at(prefix.len());
+    head.eq_ignore_ascii_case(prefix).then_some(tail)
+}
+
+fn model_slug(public_id: &str) -> &str {
+    public_id
+        .rsplit_once('/')
+        .map_or(public_id, |(_, slug)| slug)
+}
+
+fn is_canonical_google_model(model: &PublicModel) -> bool {
+    model.public_id.starts_with(ANTIGRAVITY_PROVIDER_PREFIX)
+        || model.provider_name.trim().eq_ignore_ascii_case("google")
+}
+
+fn find_builtin_owner<'a>(models: &'a [PublicModel], family_id: &str) -> Option<&'a PublicModel> {
+    let preferred = format!("{ANTIGRAVITY_PROVIDER_PREFIX}{family_id}");
+    models
+        .iter()
+        .find(|model| model.public_id.eq_ignore_ascii_case(&preferred))
+        .or_else(|| {
+            models.iter().find(|model| {
+                is_canonical_google_model(model)
+                    && model_slug(&model.public_id).eq_ignore_ascii_case(family_id)
+            })
+        })
+}
+
+type PlannedModel<'a> = (
+    &'a PublicModel,
+    Option<&'static BuiltinGeminiFamily>,
+    Vec<&'static str>,
+);
+
+fn builtin_family_for(
+    model: &PublicModel,
+    all_models: &[PublicModel],
+) -> Option<&'static BuiltinGeminiFamily> {
+    if !is_canonical_google_model(model) {
+        return None;
+    }
+    let slug = model_slug(&model.public_id);
+    let family = BUILTIN_GEMINI_FAMILIES
+        .iter()
+        .find(|candidate| candidate.id.eq_ignore_ascii_case(slug))?;
+    // Ensure only the single canonical owner (matching `resolve_builtin_model`) claims this
+    // built-in family so enum slots never collide and routing is always unambiguous.
+    let owner = find_builtin_owner(all_models, family.id)?;
+    (owner.public_id == model.public_id).then_some(family)
+}
+
+fn is_builtin_variant(family: Option<&BuiltinGeminiFamily>, effort: Option<&str>) -> bool {
+    let Some(family) = family else {
+        return false;
+    };
+    match effort {
+        Some(effort) => family.efforts.contains(&effort),
+        None => family.efforts.is_empty(),
+    }
+}
+
+fn variant_wire_id(
+    model: &PublicModel,
+    family: Option<&BuiltinGeminiFamily>,
+    effort: Option<&str>,
+    multi_variant: bool,
+) -> (String, bool) {
+    if is_builtin_variant(family, effort) {
+        let family = family.expect("checked above");
+        let wire_id = match effort {
+            Some(effort) => format!("{}-{effort}", family.id),
+            None => family.id.to_owned(),
+        };
+        return (wire_id, true);
+    }
+    let wire_id = match effort {
+        Some(effort) if multi_variant => format!("{}@{effort}", model.public_id),
+        _ => model.public_id.clone(),
+    };
+    (wire_id, false)
 }
 
 /// Renders Antigravity's `models` configuration (`list`, `defaultModelId`, `tiers`).
@@ -39,10 +230,14 @@ pub(super) fn render(
     let mut seen_bases: HashSet<String> = HashSet::new();
     let mut entries: Vec<Value> = Vec::new();
     let mut offered_refs: Vec<(&PublicModel, Vec<(&'static str, String)>)> = Vec::new();
+    let mut used_custom_slots = 0usize;
 
-    let planned = allocate_efforts(&candidates, auto_mode);
+    let mut planned = allocate_models(models, &candidates, auto_mode);
+    if auto_mode {
+        planned = group_planned_by_provider(models, planned);
+    }
 
-    for (model, chosen_efforts) in planned {
+    for (model, builtin, chosen_efforts) in planned {
         let base_name = unique_base_name(model, &mut seen_bases);
         let provider = model.provider_name.trim();
         let description = if provider.is_empty() {
@@ -57,7 +252,10 @@ pub(super) fn render(
         if chosen_efforts.len() >= 2 {
             let mut variant_ids = Vec::with_capacity(chosen_efforts.len());
             for effort in chosen_efforts {
-                let variant_id = format!("{}@{effort}", model.public_id);
+                let (variant_id, is_builtin) = variant_wire_id(model, builtin, Some(effort), true);
+                if !is_builtin {
+                    used_custom_slots += 1;
+                }
                 let display_name = format!("{base_name} ({})", effort_label(effort));
                 entries.push(json!({
                     "modelId": variant_id,
@@ -77,8 +275,12 @@ pub(super) fn render(
         } else {
             let single_effort = chosen_efforts.first().copied();
             let supports_thinking = single_effort.is_some();
+            let (wire_id, is_builtin) = variant_wire_id(model, builtin, single_effort, false);
+            if !is_builtin {
+                used_custom_slots += 1;
+            }
             let mut entry = json!({
-                "modelId": model.public_id,
+                "modelId": wire_id,
                 "displayName": base_name,
                 "description": description,
                 "provider": agy_provider,
@@ -92,7 +294,7 @@ pub(super) fn render(
                 entry["thinkingBudget"] = json!(effort_thinking_budget(effort));
             }
             entries.push(entry);
-            offered_refs.push((model, vec![("", model.public_id.clone())]));
+            offered_refs.push((model, vec![("", wire_id)]));
         }
     }
 
@@ -140,16 +342,15 @@ pub(super) fn render(
         out["defaultModelId"] = Value::String(default_id);
     }
 
-    let used_slots = out["list"].as_array().map_or(0, Vec::len);
     RenderedCatalog {
         models_value: out,
         offered_models: offered_refs.len(),
-        used_slots,
+        used_slots: used_custom_slots,
     }
 }
 
 /// Orders candidate models: explicit user picks when configured, otherwise round-robin
-/// across provider groups so no single large provider starves the 32-slot budget.
+/// across provider groups so no single large provider starves the 32-slot custom budget.
 fn candidate_models<'a>(
     models: &'a [PublicModel],
     selected_models: &[String],
@@ -203,7 +404,7 @@ fn candidate_models<'a>(
     interleaved
 }
 
-fn supported_efforts(model: &PublicModel, auto_mode: bool) -> Vec<&'static str> {
+fn supported_efforts(model: &PublicModel) -> Vec<&'static str> {
     let mut efforts = Vec::new();
     for canonical in ANTIGRAVITY_EFFORTS {
         if model
@@ -215,44 +416,116 @@ fn supported_efforts(model: &PublicModel, auto_mode: bool) -> Vec<&'static str> 
             efforts.push(canonical);
         }
     }
-    // In auto mode, keep 4 levels (`low`/`medium`/`high`/`xhigh`) for 5-level models so
-    // more providers fit into Antigravity's 32-slot placeholder budget; explicit user picks
-    // retain all 5 levels including `max`.
-    if auto_mode && efforts.len() > 4 {
-        efforts.retain(|effort| *effort != "max");
-    }
     efforts
 }
 
-/// Allocates slots across candidates so up to 32 distinct models are always exposed
-/// first, then distributes remaining slots fairly to expand thinking-effort levels
-/// (`Medium/High` up to `Low/Medium/High/XHigh/Max`) across multi-effort models.
-fn allocate_efforts<'a>(
+fn custom_slot_cost(builtin: Option<&BuiltinGeminiFamily>, efforts: &[&'static str]) -> usize {
+    if efforts.is_empty() {
+        usize::from(!is_builtin_variant(builtin, None))
+    } else {
+        efforts
+            .iter()
+            .filter(|effort| !is_builtin_variant(builtin, Some(effort)))
+            .count()
+    }
+}
+
+/// Allocates built-in Gemini slots (0 custom slots) and the 32 custom gateway placeholder slots.
+///
+/// - Built-in `geminimodels` families (e.g. `gemini-4-neon`, `gemini-4-carbon`,
+///   `gemini-4-hydrogen`, `gemini-4-argon`) always get all their built-in effort levels for free.
+/// - In automatic mode (`selected_models` empty), multi-effort custom models always reserve at
+///   least 3 slots (or 2 for 2-effort models) so Antigravity's native right-hand `Thinking effort`
+///   submenu is always shown rather than starving every model down to 1 flat entry; leftover slots
+///   expand admitted models up to their full effort list (including `XHigh`/`Max`).
+/// - In explicit selection mode, up to 32 custom models are admitted first (plus all selected
+///   built-in Gemini models for free) and remaining custom slots expand thinking efforts fairly.
+fn allocate_models<'a>(
+    all_models: &'a [PublicModel],
     candidates: &[&'a PublicModel],
     auto_mode: bool,
-) -> Vec<(&'a PublicModel, Vec<&'static str>)> {
-    let selected: Vec<&PublicModel> = candidates
+) -> Vec<PlannedModel<'a>> {
+    let mut claimed_builtin: HashSet<&'static str> = HashSet::new();
+    let candidate_info: Vec<PlannedModel<'a>> = candidates
         .iter()
-        .copied()
-        .take(MAX_GATEWAY_MODELS)
+        .map(|&model| {
+            let builtin = builtin_family_for(model, all_models)
+                .filter(|family| claimed_builtin.insert(family.id));
+            let efforts = supported_efforts(model);
+            (model, builtin, efforts)
+        })
         .collect();
-    let full: Vec<Vec<&'static str>> = selected
-        .iter()
-        .map(|model| supported_efforts(model, auto_mode))
-        .collect();
-    let mut budgets: Vec<usize> = vec![1; selected.len()];
-    let mut remaining = MAX_GATEWAY_MODELS.saturating_sub(selected.len());
 
+    if auto_mode {
+        allocate_auto(&candidate_info)
+    } else {
+        allocate_explicit(&candidate_info)
+    }
+}
+
+fn allocate_auto<'a>(candidates: &[PlannedModel<'a>]) -> Vec<PlannedModel<'a>> {
+    let mut admitted: Vec<(
+        &'a PublicModel,
+        Option<&'static BuiltinGeminiFamily>,
+        Vec<&'static str>,
+        usize,
+    )> = Vec::new();
+    let mut used_custom = 0usize;
+
+    // Pass 1: admit all built-in Gemini models for free (0 custom slots) and admit round-robin
+    // custom models with at least 3 effort levels (or 2 for 2-effort models) so every thinking
+    // model gets Antigravity's native right-hand Thinking effort submenu.
+    for (model, builtin, efforts) in candidates {
+        let builtin_efforts: Vec<&'static str> = efforts
+            .iter()
+            .copied()
+            .filter(|effort| is_builtin_variant(*builtin, Some(effort)))
+            .collect();
+        if builtin.is_some() && (efforts.is_empty() || builtin_efforts.len() == efforts.len()) {
+            let cost = custom_slot_cost(*builtin, efforts);
+            if used_custom + cost <= MAX_GATEWAY_MODELS {
+                used_custom += cost;
+                admitted.push((*model, *builtin, efforts.clone(), efforts.len().max(1)));
+            }
+            continue;
+        }
+
+        let base_budget = if efforts.is_empty() {
+            1
+        } else {
+            efforts.len().min(3)
+        };
+        let picked = pick_efforts_for_budget(model, efforts, base_budget);
+        let cost = custom_slot_cost(*builtin, &picked);
+        if used_custom + cost <= MAX_GATEWAY_MODELS {
+            used_custom += cost;
+            admitted.push((*model, *builtin, efforts.clone(), base_budget));
+        }
+    }
+
+    // Pass 2: distribute remaining custom slots round-robin to expand admitted models from 3 -> 4
+    // (and 5 if room remains, exposing `XHigh` and `Max`).
+    let mut remaining = MAX_GATEWAY_MODELS.saturating_sub(used_custom);
     while remaining > 0 {
         let mut progressed = false;
-        for (index, efforts) in full.iter().enumerate() {
+        for (model, builtin, efforts, budget) in &mut admitted {
             if remaining == 0 {
                 break;
             }
-            let max_slots = efforts.len().max(1);
-            if budgets[index] < max_slots {
-                budgets[index] += 1;
-                remaining -= 1;
+            let max_budget = efforts.len().max(1);
+            if *budget >= max_budget {
+                continue;
+            }
+            let current_cost =
+                custom_slot_cost(*builtin, &pick_efforts_for_budget(model, efforts, *budget));
+            let next_cost = custom_slot_cost(
+                *builtin,
+                &pick_efforts_for_budget(model, efforts, *budget + 1),
+            );
+            let delta = next_cost.saturating_sub(current_cost);
+            if delta <= remaining {
+                *budget += 1;
+                remaining -= delta;
                 progressed = true;
             }
         }
@@ -261,12 +534,116 @@ fn allocate_efforts<'a>(
         }
     }
 
-    selected
+    admitted
         .into_iter()
-        .zip(full)
-        .zip(budgets)
-        .map(|((model, efforts), budget)| (model, pick_efforts_for_budget(model, &efforts, budget)))
+        .map(|(model, builtin, efforts, budget)| {
+            let chosen = pick_efforts_for_budget(model, &efforts, budget);
+            (model, builtin, chosen)
+        })
         .collect()
+}
+
+fn allocate_explicit<'a>(candidates: &[PlannedModel<'a>]) -> Vec<PlannedModel<'a>> {
+    let mut admitted: Vec<(
+        &'a PublicModel,
+        Option<&'static BuiltinGeminiFamily>,
+        Vec<&'static str>,
+        usize,
+    )> = Vec::new();
+    let mut used_custom = 0usize;
+
+    // Pass 1: admit every selected built-in Gemini model for free and up to 32 selected custom
+    // models (starting at 1 slot each so explicit selections of up to 32 custom models all fit).
+    for (model, builtin, efforts) in candidates {
+        let builtin_all_free = builtin.is_some()
+            && (efforts.is_empty()
+                || efforts
+                    .iter()
+                    .all(|effort| is_builtin_variant(*builtin, Some(effort))));
+        if builtin_all_free {
+            let cost = custom_slot_cost(*builtin, efforts);
+            if used_custom + cost <= MAX_GATEWAY_MODELS {
+                used_custom += cost;
+                admitted.push((*model, *builtin, efforts.clone(), efforts.len().max(1)));
+            }
+            continue;
+        }
+        let picked = pick_efforts_for_budget(model, efforts, 1);
+        let cost = custom_slot_cost(*builtin, &picked);
+        if used_custom + cost <= MAX_GATEWAY_MODELS {
+            used_custom += cost;
+            admitted.push((*model, *builtin, efforts.clone(), 1));
+        }
+    }
+
+    // Pass 2: distribute remaining custom slots fairly across multi-effort custom models.
+    let mut remaining = MAX_GATEWAY_MODELS.saturating_sub(used_custom);
+    while remaining > 0 {
+        let mut progressed = false;
+        for (model, builtin, efforts, budget) in &mut admitted {
+            if remaining == 0 {
+                break;
+            }
+            let max_budget = efforts.len().max(1);
+            if *budget >= max_budget {
+                continue;
+            }
+            let current_cost =
+                custom_slot_cost(*builtin, &pick_efforts_for_budget(model, efforts, *budget));
+            let next_cost = custom_slot_cost(
+                *builtin,
+                &pick_efforts_for_budget(model, efforts, *budget + 1),
+            );
+            let delta = next_cost.saturating_sub(current_cost);
+            if delta <= remaining {
+                *budget += 1;
+                remaining -= delta;
+                progressed = true;
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+
+    admitted
+        .into_iter()
+        .map(|(model, builtin, efforts, budget)| {
+            let chosen = pick_efforts_for_budget(model, &efforts, budget);
+            (model, builtin, chosen)
+        })
+        .collect()
+}
+
+/// Keeps same-provider models contiguous in Antigravity's model menu while preserving
+/// each provider's original appearance order.
+fn group_planned_by_provider<'a>(
+    all_models: &'a [PublicModel],
+    planned: Vec<PlannedModel<'a>>,
+) -> Vec<PlannedModel<'a>> {
+    let mut provider_order: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for model in all_models {
+        let key = model.provider_name.trim().to_ascii_lowercase();
+        if seen.insert(key.clone()) {
+            provider_order.push(key);
+        }
+    }
+    let mut buckets: HashMap<String, Vec<PlannedModel<'a>>> = HashMap::new();
+    for item in planned {
+        let key = item.0.provider_name.trim().to_ascii_lowercase();
+        buckets.entry(key).or_default().push(item);
+    }
+    let mut ordered = Vec::new();
+    for key in provider_order {
+        if let Some(items) = buckets.remove(&key) {
+            ordered.extend(items);
+        }
+    }
+    for (_, items) in buckets {
+        ordered.extend(items);
+    }
+    ordered
 }
 
 fn pick_efforts_for_budget(
@@ -294,8 +671,9 @@ fn pick_efforts_for_budget(
         return vec![preferred];
     }
     let priority: &[&str] = match budget {
-        2 | 3 => &["medium", "high", "xhigh", "low", "max"],
-        4 => &["low", "medium", "high", "xhigh", "max"],
+        2 => &["medium", "max", "xhigh", "high", "low"],
+        3 => &["medium", "high", "max", "xhigh", "low"],
+        4 => &["medium", "high", "xhigh", "max", "low"],
         _ => &ANTIGRAVITY_EFFORTS,
     };
     let mut chosen: Vec<&'static str> = Vec::with_capacity(budget);
@@ -325,7 +703,7 @@ fn effort_label(effort: &str) -> &'static str {
 }
 
 /// Maps effort to Antigravity's `openaiconverter.setConfigFromProto` thinkingBudget bands
-/// (`<=1024 -> low`, `<=8192 -> medium`, `>8192 -> high`), while `@effort` on `modelId`
+/// (`<=1024 -> low`, `<=8192 -> medium`, `>8192 -> high`), while `@effort` / built-in slug
 /// carries exact `xhigh`/`max` fidelity straight to Keybridge.
 fn effort_thinking_budget(effort: &str) -> u64 {
     match effort {
@@ -453,27 +831,36 @@ mod tests {
     }
 
     #[test]
-    fn expands_thinking_efforts_for_antigravity_ui_grouping_within_32_slots() {
+    fn builtin_gemini_models_use_native_ids_and_zero_custom_placeholder_slots() {
         let models = vec![
             sample(
-                "google/gemini-4-neon",
+                "provider:dev.cursorbyok.providers.antigravity-auth:antigravity/gemini-4-neon",
                 "Google",
                 "Gemini 4 Neon",
                 &["low", "medium", "high", "xhigh"],
             ),
             sample(
+                "provider:dev.cursorbyok.providers.antigravity-auth:antigravity/gemini-4-carbon",
+                "Google",
+                "Gemini 4 Carbon",
+                &["low", "medium", "high"],
+            ),
+            sample(
                 "claude/opus-5.5",
                 "Claude",
                 "Opus 5.5",
-                &["low", "medium", "high"],
+                &["low", "medium", "high", "max"],
             ),
             sample("google/gemini-flash", "Google", "Gemini Flash", &[]),
         ];
 
         let rendered = render(&models, &[], None);
-        assert_eq!(rendered.offered_models, 3);
-        assert_eq!(rendered.used_slots, 8);
+        assert_eq!(rendered.offered_models, 4);
+        // 4 Claude Opus slots + 1 non-builtin Gemini Flash slot = 5 custom slots;
+        // the 7 built-in Gemini 4 Neon/Carbon entries use 0 custom placeholder slots.
+        assert_eq!(rendered.used_slots, 5);
         let list = rendered.models_value["list"].as_array().unwrap();
+        assert_eq!(list.len(), 12);
         let pairs: Vec<(&str, &str)> = list
             .iter()
             .map(|e| {
@@ -483,35 +870,46 @@ mod tests {
                 )
             })
             .collect();
-        assert!(pairs.contains(&("google/gemini-4-neon@low", "[Google] Gemini 4 Neon (Low)")));
-        assert!(pairs.contains(&(
-            "google/gemini-4-neon@medium",
-            "[Google] Gemini 4 Neon (Medium)"
-        )));
-        assert!(pairs.contains(&("google/gemini-4-neon@high", "[Google] Gemini 4 Neon (High)")));
-        assert!(pairs.contains(&(
-            "google/gemini-4-neon@xhigh",
-            "[Google] Gemini 4 Neon (XHigh)"
-        )));
+        assert!(pairs.contains(&("gemini-4-neon-low", "[Google] Gemini 4 Neon (Low)")));
+        assert!(pairs.contains(&("gemini-4-neon-medium", "[Google] Gemini 4 Neon (Medium)")));
+        assert!(pairs.contains(&("gemini-4-neon-high", "[Google] Gemini 4 Neon (High)")));
+        assert!(pairs.contains(&("gemini-4-neon-xhigh", "[Google] Gemini 4 Neon (XHigh)")));
+        assert!(pairs.contains(&("gemini-4-carbon-low", "[Google] Gemini 4 Carbon (Low)")));
+        assert!(pairs.contains(&("gemini-4-carbon-high", "[Google] Gemini 4 Carbon (High)")));
         assert!(pairs.contains(&("claude/opus-5.5@low", "[Claude] Opus 5.5 (Low)")));
-        assert!(pairs.contains(&("claude/opus-5.5@high", "[Claude] Opus 5.5 (High)")));
+        assert!(pairs.contains(&("claude/opus-5.5@max", "[Claude] Opus 5.5 (Max)")));
         assert!(pairs.contains(&("google/gemini-flash", "[Google] Gemini Flash")));
         assert_eq!(
             rendered.models_value["defaultModelId"],
-            "google/gemini-4-neon@medium"
+            "gemini-4-neon-medium"
         );
         assert_eq!(
             rendered.models_value["tiers"]["pro"][0],
-            "google/gemini-4-neon@high"
+            "gemini-4-neon-high"
         );
         assert_eq!(
             rendered.models_value["tiers"]["flash"][0],
             "google/gemini-flash"
         );
+
+        let (resolved, effort) = resolve_builtin_model(&models, "gemini-4-neon-xhigh").unwrap();
+        assert_eq!(
+            resolved.public_id,
+            "provider:dev.cursorbyok.providers.antigravity-auth:antigravity/gemini-4-neon"
+        );
+        assert_eq!(effort, Some("xhigh"));
+        let (bare_resolved, bare_effort) = resolve_builtin_model(&models, "gemini-4-neon").unwrap();
+        assert_eq!(bare_resolved.public_id, resolved.public_id);
+        assert_eq!(bare_effort, None);
+        let (vertex_resolved, vertex_effort) =
+            resolve_builtin_model(&models, "publishers/google/models/gemini-4-neon").unwrap();
+        assert_eq!(vertex_resolved.public_id, resolved.public_id);
+        assert_eq!(vertex_effort, None);
+        assert!(resolve_builtin_model(&models, "unknown-model-high").is_none());
     }
 
     #[test]
-    fn explicit_selection_keeps_max_effort_and_round_robin_balances_providers() {
+    fn auto_mode_with_many_models_always_preserves_thinking_effort_submenus() {
         let mut models = Vec::new();
         for i in 0..20 {
             models.push(sample(
@@ -521,11 +919,31 @@ mod tests {
                 &["low", "medium", "high"],
             ));
         }
+        for i in 0..20 {
+            models.push(sample(
+                &format!("opencode/m-{i}"),
+                "OpenCode",
+                &format!("OpenCode {i}"),
+                &["low", "medium", "high", "xhigh"],
+            ));
+        }
         models.push(sample(
-            "google/gemini-4-neon",
+            "provider:dev.cursorbyok.providers.antigravity-auth:antigravity/gemini-4-neon",
             "Google",
             "Gemini 4 Neon",
             &["low", "medium", "high", "xhigh"],
+        ));
+        models.push(sample(
+            "provider:dev.cursorbyok.providers.antigravity-auth:antigravity/gemini-4-hydrogen",
+            "Google",
+            "Gemini 4 Hydrogen",
+            &["low", "medium", "high", "xhigh"],
+        ));
+        models.push(sample(
+            "claude/opus-5.5",
+            "Claude",
+            "Opus 5.5",
+            &["low", "medium", "high", "max"],
         ));
         models.push(sample(
             "manual/opus",
@@ -535,41 +953,67 @@ mod tests {
         ));
 
         let auto = render(&models, &[], None);
-        assert_eq!(auto.offered_models, 22);
         assert_eq!(auto.used_slots, MAX_GATEWAY_MODELS);
-        let auto_ids: Vec<&str> = auto.models_value["list"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|e| e["modelId"].as_str().unwrap())
-            .collect();
-        assert!(auto_ids.contains(&"google/gemini-4-neon@high"));
-        assert!(auto_ids.contains(&"manual/opus@high"));
-        assert!(auto_ids.contains(&"devin/m-0@high"));
-        assert!(auto_ids.contains(&"devin/m-19"));
+        // Built-in Gemini models (2 models, 8 entries) + 10 multi-effort custom models (32 slots).
+        assert_eq!(auto.offered_models, 12);
+        let list = auto.models_value["list"].as_array().unwrap();
+        assert_eq!(list.len(), 40);
 
-        // Explicit user selection includes all 5 levels including `@max`.
-        let explicit = render(&models, &["manual/opus".into()], None);
-        let explicit_ids: Vec<&str> = explicit.models_value["list"]
-            .as_array()
-            .unwrap()
+        // Every admitted thinking-capable model must have >= 2 effort variants so Antigravity
+        // always renders the right-hand Thinking effort submenu instead of flat single rows.
+        let mut variants_by_base: HashMap<String, usize> = HashMap::new();
+        for entry in list {
+            let label = entry["displayName"].as_str().unwrap();
+            let base = strip_effort_parens(label).to_owned();
+            *variants_by_base.entry(base).or_insert(0) += 1;
+        }
+        assert_eq!(variants_by_base.len(), 12);
+        for (base, count) in &variants_by_base {
+            assert!(
+                *count >= 3,
+                "expected >= 3 effort variants for {base}, got {count}"
+            );
+        }
+        let ids: Vec<&str> = list
             .iter()
             .map(|e| e["modelId"].as_str().unwrap())
             .collect();
-        assert_eq!(
-            explicit_ids,
-            vec![
-                "manual/opus@low",
-                "manual/opus@medium",
-                "manual/opus@high",
-                "manual/opus@xhigh",
-                "manual/opus@max",
-            ]
-        );
+        assert!(ids.contains(&"claude/opus-5.5@max"));
+        assert!(ids.contains(&"manual/opus@max"));
     }
 
     #[test]
-    fn explicit_selection_fits_up_to_32_models_by_scaling_effort_slots_fairly() {
+    fn non_google_gemini_clone_does_not_collide_with_builtin_google_gemini() {
+        let models = vec![
+            sample(
+                "provider:dev.cursorbyok.providers.antigravity-auth:antigravity/gemini-4-neon",
+                "Google",
+                "Gemini 4 Neon",
+                &["low", "medium", "high", "xhigh"],
+            ),
+            sample(
+                "provider:dev.cursorbyok.providers.devin:devin/gemini-4-neon",
+                "Devin",
+                "Gemini 4 Neon",
+                &["low", "medium", "high", "xhigh"],
+            ),
+        ];
+
+        let rendered = render(&models, &[], None);
+        assert_eq!(rendered.offered_models, 2);
+        assert_eq!(rendered.used_slots, 4);
+        let ids: Vec<&str> = rendered.models_value["list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["modelId"].as_str().unwrap())
+            .collect();
+        assert!(ids.contains(&"gemini-4-neon-high"));
+        assert!(ids.contains(&"provider:dev.cursorbyok.providers.devin:devin/gemini-4-neon@high"));
+    }
+
+    #[test]
+    fn explicit_selection_keeps_max_effort_and_scales_up_to_32_custom_models() {
         let mut models = Vec::new();
         for i in 0..34 {
             models.push(sample(
@@ -579,14 +1023,45 @@ mod tests {
                 &["low", "medium", "high", "xhigh", "max"],
             ));
         }
+        models.push(sample(
+            "provider:dev.cursorbyok.providers.antigravity-auth:antigravity/gemini-4-neon",
+            "Google",
+            "Gemini 4 Neon",
+            &["low", "medium", "high", "xhigh"],
+        ));
 
-        // Selecting 12 multi-effort models fits all 12 within 32 slots (none dropped).
-        let pick12: Vec<String> = (0..12).map(|i| format!("refuseless/m-{i}")).collect();
-        let rendered12 = render(&models, &pick12, None);
-        assert_eq!(rendered12.offered_models, 12);
-        assert_eq!(rendered12.used_slots, 32);
+        let single = render(&models, &["refuseless/m-0".into()], None);
+        let single_ids: Vec<&str> = single.models_value["list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["modelId"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            single_ids,
+            vec![
+                "refuseless/m-0@low",
+                "refuseless/m-0@medium",
+                "refuseless/m-0@high",
+                "refuseless/m-0@xhigh",
+                "refuseless/m-0@max",
+            ]
+        );
 
-        // Selecting 32 multi-effort models fits all 32 (1 slot each).
+        // Selecting 12 multi-effort custom models + 1 built-in Gemini fits all 13 (Gemini is free).
+        let mut pick13: Vec<String> = (0..12).map(|i| format!("refuseless/m-{i}")).collect();
+        pick13.push(
+            "provider:dev.cursorbyok.providers.antigravity-auth:antigravity/gemini-4-neon".into(),
+        );
+        let rendered13 = render(&models, &pick13, None);
+        assert_eq!(rendered13.offered_models, 13);
+        assert_eq!(rendered13.used_slots, 32);
+        assert_eq!(
+            rendered13.models_value["list"].as_array().unwrap().len(),
+            36
+        );
+
+        // Selecting 32 custom models fits all 32 (1 slot each).
         let pick32: Vec<String> = (0..32).map(|i| format!("refuseless/m-{i}")).collect();
         let rendered32 = render(&models, &pick32, None);
         assert_eq!(rendered32.offered_models, 32);

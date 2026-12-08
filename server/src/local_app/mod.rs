@@ -4,13 +4,16 @@ mod antigravity;
 mod ca;
 mod claude_code;
 mod codex;
+mod devin;
 mod process;
 mod proxy;
 mod settings;
 
+pub(crate) use antigravity::resolve_builtin_model as resolve_antigravity_builtin_model;
 pub use antigravity::{AntigravityHarness, AntigravityHarnessStatus};
 pub use claude_code::{ClaudeCodeHarness, ClaudeCodeHarnessStatus};
 pub use codex::{CodexHarness, CodexHarnessStatus};
+pub use devin::{DevinHarness, DevinHarnessStatus};
 
 use std::{net::SocketAddr, sync::Arc};
 

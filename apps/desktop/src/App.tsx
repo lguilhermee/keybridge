@@ -11,6 +11,7 @@ import { AntigravityPage } from "./features/antigravity/AntigravityPage";
 import { CodexPage } from "./features/codex/CodexPage";
 import { ClaudeCodePage } from "./features/claude-code/ClaudeCodePage";
 import { CursorPage } from "./features/cursor/CursorPage";
+import { DevinPage } from "./features/devin/DevinPage";
 import { OverviewPage } from "./features/overview/OverviewPage";
 import { ProvidersPage } from "./features/providers/ProvidersPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
@@ -35,6 +36,7 @@ export function App() {
               <Route path="codex" element={<CodexPage />} />
               <Route path="claude-code" element={<ClaudeCodePage />} />
               <Route path="antigravity" element={<AntigravityPage />} />
+              <Route path="devin" element={<DevinPage />} />
               <Route path="settings/:section?" element={<SettingsPage />} />
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />

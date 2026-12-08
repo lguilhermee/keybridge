@@ -1503,7 +1503,7 @@ async fn chat_completions_supports_antigravity_gateway_features() {
         ModelEvent::Done(FinishReason::Stop),
     ]);
     let (status, body) = send(
-        router,
+        router.clone(),
         "POST",
         "/byok/v1/chat/completions",
         Some("secret"),
@@ -1522,4 +1522,74 @@ async fn chat_completions_supports_antigravity_gateway_features() {
     assert_eq!(all.len(), 2);
     assert!(all[1].model.reasoning.enabled);
     assert_eq!(all[1].model.reasoning.effort.as_deref(), Some("xhigh"));
+
+    // Built-in Antigravity Gemini wire IDs (e.g. `gemini-4-neon-high`) route to the configured
+    // Google model with the corresponding thinking effort override.
+    let mut gemini = model_input();
+    gemini.group_name = Some("Google".into());
+    gemini.display_name = "Gemini 4 Neon".into();
+    gemini.model_id = "gemini-4-neon".into();
+    let created_gemini = store.create_model(&gemini).await.unwrap();
+    protocol.push(vec![
+        ModelEvent::TextDelta("neon answer".into()),
+        ModelEvent::Done(FinishReason::Stop),
+    ]);
+    let (status, body) = send(
+        router.clone(),
+        "POST",
+        "/byok/v1/chat/completions",
+        Some("secret"),
+        json!({
+            "model": "gemini-4-neon-high",
+            "stream": false,
+            "messages": [{"role": "user", "content": "hi"}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let all = protocol.requests();
+    assert_eq!(all.len(), 3);
+    assert!(
+        all[2].model.model_id == created_gemini.model_hash
+            || all[2].model.model_id
+                == "provider:dev.cursorbyok.providers.antigravity-auth/antigravity/gemini-4-neon",
+        "unexpected resolved model_id: {}",
+        all[2].model.model_id
+    );
+    assert!(all[2].model.reasoning.enabled);
+    assert_eq!(all[2].model.reasoning.effort.as_deref(), Some("high"));
+
+    // Antigravity's built-in `geminimodels` entries send the bare family ID (`gemini-4-neon`)
+    // with thinking level in `extra_body.google.thinking_config.thinking_level`.
+    protocol.push(vec![
+        ModelEvent::TextDelta("bare neon answer".into()),
+        ModelEvent::Done(FinishReason::Stop),
+    ]);
+    let (status, body) = send(
+        router,
+        "POST",
+        "/byok/v1/chat/completions",
+        Some("secret"),
+        json!({
+            "model": "gemini-4-neon",
+            "stream": false,
+            "reasoning_effort": "high",
+            "extra_body": {
+                "google": {
+                    "thinking_config": {
+                        "include_thoughts": true,
+                        "thinking_level": "XHIGH"
+                    }
+                }
+            },
+            "messages": [{"role": "user", "content": "hi"}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let all = protocol.requests();
+    assert_eq!(all.len(), 4);
+    assert_eq!(all[3].model.model_id, all[2].model.model_id);
+    assert!(all[3].model.reasoning.enabled);
+    assert_eq!(all[3].model.reasoning.effort.as_deref(), Some("xhigh"));
 }
