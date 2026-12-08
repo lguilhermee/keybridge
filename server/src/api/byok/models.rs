@@ -34,6 +34,13 @@ impl ListedModel {
         }
         format!("[{provider}] {name}")
     }
+
+    /// True when a provider explicitly advertises fast/priority mode for this model.
+    /// Manually configured models set `options.fast = true` only as an opt-in picker
+    /// toggle because arbitrary third-party endpoints often reject `service_tier: "priority"`.
+    pub fn supports_default_fast(&self) -> bool {
+        self.options.fast && self.internal_id.starts_with("provider:")
+    }
 }
 
 /// Short provider tag that never crowds out a model name: a group or provider name stays as is,

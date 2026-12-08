@@ -177,6 +177,36 @@ pub(super) fn session_id(headers: &HeaderMap, body: &Value) -> Option<String> {
     None
 }
 
+pub(super) fn explicit_latency(protocol: ApiProtocol, body: &Value) -> Option<ModelLatency> {
+    if let Some(tier) = body
+        .get("service_tier")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|tier| !tier.is_empty())
+    {
+        match tier.to_ascii_lowercase().as_str() {
+            "priority" | "fast" => return Some(ModelLatency::Fast),
+            "standard" | "default" | "flex" | "auto" => return Some(ModelLatency::Standard),
+            _ => {}
+        }
+    }
+    if matches!(protocol, ApiProtocol::Messages) {
+        if let Some(speed) = body
+            .get("speed")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|speed| !speed.is_empty())
+        {
+            match speed.to_ascii_lowercase().as_str() {
+                "fast" => return Some(ModelLatency::Fast),
+                "standard" | "normal" => return Some(ModelLatency::Standard),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
 /// Reasoning effort and Fast tier a caller picks per request: Chat `reasoning_effort` (or
 /// `extra_body.google.thinking_config`), Responses `reasoning.effort`, Messages
 /// `output_config.effort` / `thinking`, OpenAI `service_tier: "priority"`, and Anthropic
@@ -232,11 +262,8 @@ fn apply_selected_settings(protocol: ApiProtocol, body: &Value, model: &mut Mode
             _ => {}
         }
     }
-    let priority = body.get("service_tier").and_then(Value::as_str) == Some("priority");
-    let fast_speed = matches!(protocol, ApiProtocol::Messages)
-        && body.get("speed").and_then(Value::as_str) == Some("fast");
-    if priority || fast_speed {
-        model.latency = ModelLatency::Fast;
+    if let Some(latency) = explicit_latency(protocol, body) {
+        model.latency = latency;
     }
 }
 

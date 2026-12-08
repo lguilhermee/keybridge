@@ -252,6 +252,12 @@ async fn generate(
         Err(error) => return api_error(StatusCode::BAD_REQUEST, error),
     };
     parsed.request.model.model_id = model.internal_id.clone();
+    parsed.request.model.latency = effective_latency(
+        protocol,
+        &body,
+        model.supports_default_fast(),
+        parsed.request.model.latency,
+    );
     if let Some(effort) = effort_override {
         parsed.request.model.reasoning = crate::model::ReasoningSpec {
             enabled: true,
@@ -349,5 +355,61 @@ async fn respond(
         )
         .await
         .map(IntoResponse::into_response)
+    }
+}
+
+fn effective_latency(
+    protocol: ApiProtocol,
+    body: &Value,
+    model_supports_fast: bool,
+    parsed_latency: crate::model::ModelLatency,
+) -> crate::model::ModelLatency {
+    if model_supports_fast && protocol::explicit_latency(protocol, body).is_none() {
+        crate::model::ModelLatency::Fast
+    } else {
+        parsed_latency
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::ModelLatency;
+
+    #[test]
+    fn defaults_to_fast_when_model_supports_fast_across_chat_messages_and_responses() {
+        for protocol in [
+            ApiProtocol::Chat,
+            ApiProtocol::Messages,
+            ApiProtocol::Responses,
+        ] {
+            let empty = json!({"model": "m"});
+            assert_eq!(
+                effective_latency(protocol, &empty, true, ModelLatency::Standard),
+                ModelLatency::Fast,
+                "{protocol:?} should default to Fast when model offers fast mode"
+            );
+            assert_eq!(
+                effective_latency(protocol, &empty, false, ModelLatency::Standard),
+                ModelLatency::Standard,
+                "{protocol:?} should stay Standard when model does not offer fast mode"
+            );
+            let opt_out = json!({"model": "m", "service_tier": "flex"});
+            assert_eq!(
+                effective_latency(protocol, &opt_out, true, ModelLatency::Standard),
+                ModelLatency::Standard,
+                "{protocol:?} must honor explicit standard/flex opt-out"
+            );
+        }
+        let messages_opt_out = json!({"model": "m", "speed": "standard"});
+        assert_eq!(
+            effective_latency(
+                ApiProtocol::Messages,
+                &messages_opt_out,
+                true,
+                ModelLatency::Standard
+            ),
+            ModelLatency::Standard
+        );
     }
 }

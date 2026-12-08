@@ -148,14 +148,17 @@ pub(super) fn to_model_request(
             effort: Some(effort.to_owned()),
         };
     }
-    if request.configuration.as_ref().is_some_and(|config| {
-        matches!(
-            config.service_tier.trim().to_ascii_lowercase().as_str(),
-            "fast" | "priority"
-        )
-    }) {
-        model_spec.latency = ModelLatency::Fast;
-    }
+    let explicit_tier = request
+        .configuration
+        .as_ref()
+        .map(|config| config.service_tier.trim().to_ascii_lowercase())
+        .filter(|tier| !tier.is_empty());
+    model_spec.latency = match explicit_tier.as_deref() {
+        Some("fast" | "priority") => ModelLatency::Fast,
+        Some("standard" | "default" | "flex" | "auto") => ModelLatency::Standard,
+        _ if model.supports_default_fast() => ModelLatency::Fast,
+        _ => ModelLatency::Standard,
+    };
 
     ModelRequest {
         prompt: PromptSpec {
@@ -353,5 +356,51 @@ mod tests {
         };
         assert_eq!(result.name, "find_file_by_name");
         assert_eq!(result.content, "Cargo.toml");
+    }
+
+    #[test]
+    fn defaults_to_fast_when_model_supports_fast_and_honors_explicit_standard() {
+        let mut fast_provider_model = sample_model();
+        fast_provider_model.internal_id =
+            "provider:dev.cursorbyok.providers.claude-auth/claude/claude-opus-5-5".into();
+        fast_provider_model.options.fast = true;
+
+        let mut standard_provider_model = fast_provider_model.clone();
+        standard_provider_model.options.fast = false;
+
+        let default_req = GetChatMessageRequest::default();
+        assert_eq!(
+            to_model_request(&default_req, &fast_provider_model, None)
+                .model
+                .latency,
+            ModelLatency::Fast
+        );
+        assert_eq!(
+            to_model_request(&default_req, &standard_provider_model, None)
+                .model
+                .latency,
+            ModelLatency::Standard
+        );
+        // Manual models stay Standard unless the caller explicitly requests fast/priority.
+        assert_eq!(
+            to_model_request(&default_req, &sample_model(), None)
+                .model
+                .latency,
+            ModelLatency::Standard
+        );
+
+        let opt_out_req = GetChatMessageRequest {
+            configuration: Some(crate::api::devin::proto::CompletionConfiguration {
+                service_tier: "standard".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            to_model_request(&opt_out_req, &fast_provider_model, None)
+                .model
+                .latency,
+            ModelLatency::Standard
+        );
     }
 }
