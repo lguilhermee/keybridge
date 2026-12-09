@@ -43,6 +43,10 @@ pub struct CursorRunContext {
     pub checkpoint_prompt: PromptSpec,
     pub compacting: bool,
     pub background_completion: bool,
+    pub client_supports_routed_model_update: bool,
+    pub emit_model_call_usage: bool,
+    pub initial_model_display_name: Option<String>,
+    pub next_interaction_query_id: Option<u32>,
 }
 
 pub(crate) struct PrepareDependencies<'a> {
@@ -167,6 +171,11 @@ pub(crate) async fn prepare(
     if subagents_disabled {
         checkpoint_prompt.tools.retain(|tool| tool.name != "Task");
     }
+    apply_system_prompt_overrides(
+        &mut checkpoint_prompt.instructions,
+        request.system_prompt_spec.as_ref(),
+        request_context.system_prompt_override.as_ref(),
+    );
     let prompt = if compacting {
         compiler.prompt_spec(Mode::Compaction, &model, &[], false)?
     } else {
@@ -333,6 +342,7 @@ pub(crate) async fn prepare(
         subagents_disabled,
         &subagent_model_overrides,
     );
+    let initial_model_display_name = model.display_name.clone();
     Ok((
         PreparedRun {
             run_id,
@@ -357,8 +367,43 @@ pub(crate) async fn prepare(
             checkpoint_prompt,
             compacting,
             background_completion,
+            client_supports_routed_model_update: request.client_supports_routed_model_update
+                == Some(true),
+            emit_model_call_usage: request.emit_model_call_usage == Some(true),
+            initial_model_display_name,
+            next_interaction_query_id: request.next_interaction_query_id,
         },
     ))
+}
+
+fn apply_system_prompt_overrides(
+    instructions: &mut String,
+    request_spec: Option<&pb::SystemPromptSpec>,
+    context_override: Option<&pb::SystemPromptSpec>,
+) {
+    // Apply RequestContext.system_prompt_override first, then AgentRunRequest.system_prompt_spec
+    // so an explicit per-request spec takes precedence while remaining deterministic across turns.
+    for spec in [context_override, request_spec].into_iter().flatten() {
+        apply_system_prompt_spec(instructions, spec);
+    }
+}
+
+fn apply_system_prompt_spec(instructions: &mut String, spec: &pb::SystemPromptSpec) {
+    match spec.spec.as_ref() {
+        Some(pb::system_prompt_spec::Spec::Replace(replacement)) => {
+            *instructions = replacement.clone();
+        }
+        Some(pb::system_prompt_spec::Spec::Append(suffix)) => {
+            if suffix.is_empty() {
+                return;
+            }
+            if !instructions.is_empty() && !instructions.ends_with('\n') {
+                instructions.push_str("\n\n");
+            }
+            instructions.push_str(suffix);
+        }
+        None => {}
+    }
 }
 
 fn runtime_message_text(message: &CanonicalMessage) -> Result<String> {
@@ -815,5 +860,51 @@ mod tests {
         let projection = action(&request).unwrap();
         assert!(projection.action_context.contains("<goal_command>"));
         assert!(projection.action_context.contains("audit every handler"));
+    }
+
+    #[test]
+    fn system_prompt_spec_replace_and_append_are_deterministic() {
+        let mut base = "Base instructions".to_string();
+        super::apply_system_prompt_overrides(
+            &mut base,
+            Some(&pb::SystemPromptSpec {
+                spec: Some(pb::system_prompt_spec::Spec::Append("Extra rules".into())),
+            }),
+            None,
+        );
+        assert_eq!(base, "Base instructions\n\nExtra rules");
+
+        let mut replaced = "Base instructions".to_string();
+        super::apply_system_prompt_overrides(
+            &mut replaced,
+            Some(&pb::SystemPromptSpec {
+                spec: Some(pb::system_prompt_spec::Spec::Replace(
+                    "Custom system".into(),
+                )),
+            }),
+            Some(&pb::SystemPromptSpec {
+                spec: Some(pb::system_prompt_spec::Spec::Append("Ignored".into())),
+            }),
+        );
+        assert_eq!(replaced, "Custom system");
+
+        let mut combined = "Base instructions".to_string();
+        super::apply_system_prompt_overrides(
+            &mut combined,
+            Some(&pb::SystemPromptSpec {
+                spec: Some(pb::system_prompt_spec::Spec::Append(
+                    "Request append".into(),
+                )),
+            }),
+            Some(&pb::SystemPromptSpec {
+                spec: Some(pb::system_prompt_spec::Spec::Append(
+                    "Context append".into(),
+                )),
+            }),
+        );
+        assert_eq!(
+            combined,
+            "Base instructions\n\nContext append\n\nRequest append"
+        );
     }
 }

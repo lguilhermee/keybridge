@@ -98,44 +98,65 @@ export function base64(bytes: Uint8Array): string {
 export async function* decodeFrames(
   chunks: AsyncIterable<Uint8Array>,
 ): AsyncGenerator<Record<string, any>> {
-  let pending = new Uint8Array(0);
+  let pending: Uint8Array = new Uint8Array(0);
+  let head = 0;
   let ended = false;
   for await (const chunk of chunks) {
     if (ended && chunk.length) {
       throw new Error("Devin sent data after EndStream");
     }
-    const joined = new Uint8Array(pending.length + chunk.length);
-    joined.set(pending);
-    joined.set(chunk, pending.length);
-    pending = joined;
-    while (pending.length >= 5) {
-      const flags = pending[0];
-      const length = new DataView(
-        pending.buffer,
-        pending.byteOffset,
-        pending.byteLength,
-      ).getUint32(1);
+    if (chunk.length === 0) continue;
+    const unread = pending.length - head;
+    if (unread === 0) {
+      pending = chunk;
+      head = 0;
+    } else {
+      const joined = new Uint8Array(unread + chunk.length);
+      joined.set(pending.subarray(head));
+      joined.set(chunk, unread);
+      pending = joined;
+      head = 0;
+    }
+    while (pending.length - head >= 5) {
+      const flags = pending[head];
+      const length =
+        ((pending[head + 1] << 24) >>> 0) |
+        (pending[head + 2] << 16) |
+        (pending[head + 3] << 8) |
+        pending[head + 4];
       if (flags !== 0 && flags !== 2) {
         throw new Error("Unsupported Devin Connect frame flags");
       }
       if (length > MAX_FRAME_BYTES) {
         throw new Error("Devin response exceeds the frame limit");
       }
-      if (pending.length < 5 + length) break;
-      const value = JSON.parse(decoder.decode(pending.subarray(5, 5 + length)));
-      pending = pending.slice(5 + length);
+      if (pending.length - head < 5 + length) break;
+      const value = JSON.parse(
+        decoder.decode(pending.subarray(head + 5, head + 5 + length)),
+      );
+      head += 5 + length;
       if (flags === 2) {
         if (value.error) {
           throw new ConnectError(value.error.code, value.error.message);
         }
-        if (pending.length) throw new Error("Devin sent data after EndStream");
+        if (pending.length - head > 0) {
+          throw new Error("Devin sent data after EndStream");
+        }
         ended = true;
         break;
       }
       yield value;
     }
+    if (head > 0) {
+      if (head === pending.length) {
+        pending = new Uint8Array(0);
+      } else if (head >= 64 * 1024) {
+        pending = pending.slice(head);
+      }
+      if (pending.length === 0 || head >= 64 * 1024) head = 0;
+    }
   }
-  if (pending.length || !ended) {
+  if (pending.length - head > 0 || !ended) {
     throw new Error("Devin stream ended before its final Connect envelope");
   }
 }

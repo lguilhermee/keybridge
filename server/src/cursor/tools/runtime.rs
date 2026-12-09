@@ -139,6 +139,17 @@ impl CursorToolRuntime {
         }
     }
 
+    /// Ensures subsequent wire IDs (including `InteractionQuery` IDs) are at least
+    /// `next_query_id`, honoring Cursor 3.33.34 `AgentRunRequest.next_interaction_query_id`
+    /// while preserving the single shared Exec/Interaction wire-ID space.
+    pub fn ensure_min_interaction_query_id(&self, next_query_id: u32) {
+        if next_query_id == 0 {
+            return;
+        }
+        let floor = next_query_id.saturating_sub(1);
+        let _ = self.next_id.fetch_max(floor, Ordering::Relaxed);
+    }
+
     pub async fn reserve_exec(&self, call: &ToolCall, context: &ExecContext) -> Result<u32> {
         self.reserve_exec_stage(call, context, ExecStage::Direct, None)
             .await
@@ -399,4 +410,45 @@ pub(crate) fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_call() -> ToolCall {
+        ToolCall {
+            index: 0,
+            call_id: "call-1".into(),
+            model_call_id: "model-1".into(),
+            name: "WebSearch".into(),
+            arguments_text: String::new(),
+            arguments: serde_json::json!({}),
+            argument_error: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn interaction_query_ids_honor_client_next_interaction_query_id_floor() {
+        let runtime = CursorToolRuntime::default();
+        runtime.ensure_min_interaction_query_id(42);
+        let first = runtime
+            .reserve_interaction(&dummy_call(), &ExecContext::default())
+            .await
+            .unwrap();
+        let second = runtime
+            .reserve_interaction(&dummy_call(), &ExecContext::default())
+            .await
+            .unwrap();
+        assert_eq!(first, 42);
+        assert_eq!(second, 43);
+
+        // Lower floor never rewinds already-issued IDs.
+        runtime.ensure_min_interaction_query_id(10);
+        let third = runtime
+            .reserve_interaction(&dummy_call(), &ExecContext::default())
+            .await
+            .unwrap();
+        assert_eq!(third, 44);
+    }
 }

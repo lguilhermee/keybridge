@@ -17,6 +17,9 @@ pub(super) fn output(
         Message::ReadMcpResourceExecResult(value) => read_mcp(value),
         Message::SubagentResult(value) => task(value, call),
         Message::ComputerUseResult(value) => computer_use(value),
+        Message::ComputerUseEndTurnResult(_) => {
+            Ok(("computer_use_end_turn completed".into(), false))
+        }
         _ => Err(Error::Protocol(
             "unsupported terminal ExecClientMessage".into(),
         )),

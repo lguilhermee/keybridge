@@ -78,17 +78,32 @@ function number(value: unknown): number | null {
   return null;
 }
 
+const JWT_DECODER = new TextDecoder();
+const JWT_PAYLOAD_CACHE = new Map<string, Record<string, unknown> | null>();
+const MAX_JWT_PAYLOAD_CACHE = 128;
+
 function decodeJwtPayload(token: string): Record<string, unknown> | null {
+  const cached = JWT_PAYLOAD_CACHE.get(token);
+  if (cached !== undefined) return cached;
   const encoded = token.split(".")[1];
   if (!encoded) return null;
+  let parsed: Record<string, unknown> | null = null;
   try {
     const normalized = encoded.replace(/-/g, "+").replace(/_/g, "/");
     const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
-    const bytes = Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
-    return object(JSON.parse(new TextDecoder().decode(bytes)));
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    parsed = object(JSON.parse(JWT_DECODER.decode(bytes)));
   } catch {
-    return null;
+    parsed = null;
   }
+  if (JWT_PAYLOAD_CACHE.size >= MAX_JWT_PAYLOAD_CACHE) {
+    const oldest = JWT_PAYLOAD_CACHE.keys().next().value;
+    if (oldest !== undefined) JWT_PAYLOAD_CACHE.delete(oldest);
+  }
+  JWT_PAYLOAD_CACHE.set(token, parsed);
+  return parsed;
 }
 
 function claim(payload: Record<string, unknown> | null, key: string): string | null {

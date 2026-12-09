@@ -7,6 +7,7 @@ import {
   readDesktopSettings,
   writeAutostart,
   writeDockIconVisibility,
+  writeMinimizeToTray,
   writeSilentStart,
 } from "../../../shared/native/appLifecycle";
 import { appStore, useAppStore } from "../../../shared/store/appStore";
@@ -75,6 +76,7 @@ function StartupTrayGroup() {
   const [autostart, setAutostart] = useState(false);
   const [loadingAutostart, setLoadingAutostart] = useState(native);
   const [silentStart, setSilentStart] = useState(false);
+  const [minimizeToTray, setMinimizeToTray] = useState(true);
   const [dockIconVisible, setDockIconVisible] = useState(true);
   const [loadingDesktopSettings, setLoadingDesktopSettings] = useState(native);
 
@@ -89,6 +91,7 @@ function StartupTrayGroup() {
         .then((settings) => {
           if (disposed) return;
           setSilentStart(settings.silent_start);
+          setMinimizeToTray(settings.minimize_to_tray);
           setDockIconVisible(settings.show_dock_icon);
         })
         .catch(() => {})
@@ -126,6 +129,19 @@ function StartupTrayGroup() {
     }
   };
 
+  const toggleMinimizeToTray = async (enabled: boolean) => {
+    try {
+      setLoadingDesktopSettings(true);
+      await writeMinimizeToTray(enabled);
+      setMinimizeToTray(enabled);
+      message(enabled ? t("Minimize to tray enabled") : t("Minimize to tray disabled"));
+    } catch (cause) {
+      message(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLoadingDesktopSettings(false);
+    }
+  };
+
   const toggleDockIcon = async (visible: boolean) => {
     try {
       setLoadingDesktopSettings(true);
@@ -140,6 +156,18 @@ function StartupTrayGroup() {
   };
 
   return <SectionCard title={t("Startup and tray")}>
+    <div className={styles.stackRow}>
+      <div>
+        <strong>{t("Minimize to tray")}</strong>
+        <small>{t("Hide the window to the system tray when minimized so Keybridge keeps running in the background.")}</small>
+      </div>
+      <Switch
+        checked={minimizeToTray}
+        disabled={!native || loadingDesktopSettings}
+        label={t("Minimize to tray")}
+        onChange={(enabled) => void toggleMinimizeToTray(enabled)}
+      />
+    </div>
     <div className={styles.stackRow}>
       <div>
         <strong>{t("Launch at login")}</strong>

@@ -64,19 +64,9 @@ function presetRange(preset: Exclude<OverviewRangePreset, "custom">, now = new D
   return { startMs: now.getTime() - duration, endMs };
 }
 
-/** Seconds covered by the overview's buckets when no explicit range is applied. */
-function seriesDurationSeconds(overview: Overview): number | null {
-  const series = overview.token_usage_series;
-  if (series.length < 2) return null;
-  const first = series[0].bucket_start_ms;
-  const last = series[series.length - 1].bucket_start_ms;
-  const step = series[1].bucket_start_ms - first;
-  return Math.max(1, (last + step - first) / 1000);
-}
-
 function breakdownCsv(models: OverviewModelUsage[]) {
   return toCsv(
-    [t("Model"), t("Model ID"), t("Calls"), t("Input tokens"), t("Cache read tokens"), t("Cache write tokens"), t("Output tokens"), t("Total tokens"), t("Cost (USD)")],
+    [t("Model"), t("Model ID"), t("Calls"), t("Input tokens"), t("Cache read tokens"), t("Cache write tokens"), t("Output tokens"), t("Total tokens"), t("TPS (tokens/s)"), t("Cost (USD)")],
     models.map((model) => [
       model.display_name,
       model.model_id,
@@ -86,6 +76,7 @@ function breakdownCsv(models: OverviewModelUsage[]) {
       model.cache_write_tokens,
       model.output_tokens,
       model.input_tokens + model.cache_read_tokens + model.cache_write_tokens + model.output_tokens,
+      model.tokens_per_second == null ? null : model.tokens_per_second.toFixed(2),
       model.cost.toFixed(6),
     ]),
   );
@@ -143,9 +134,7 @@ export function OverviewPage() {
     cacheWriteTokens: filteredOverview.metrics.cache_write_tokens,
     outputTokens: filteredOverview.metrics.output_tokens,
     cost: filteredOverview.metrics.cost,
-    rangeSeconds: selectedRange
-      ? Math.max(1, (selectedRange.endMs - selectedRange.startMs) / 1000)
-      : seriesDurationSeconds(filteredOverview),
+    tokensPerSecond: filteredOverview.metrics.tokens_per_second,
   };
   const openCustom = (open: boolean) => {
     if (open && !customStart && !customEnd) {

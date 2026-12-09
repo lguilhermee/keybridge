@@ -180,6 +180,21 @@ export interface ExternalApiSettings {
   api_key: string;
 }
 
+export interface ApiTunnelSettings {
+  enabled: boolean;
+}
+
+export interface ApiTunnelStatus {
+  enabled: boolean;
+  state: "disabled" | "downloading" | "starting" | "running" | "failed";
+  provider: string;
+  public_url: string | null;
+  api_base_url: string | null;
+  detail: string | null;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+}
+
 export interface HeadroomSettings {
   enabled: boolean;
   port: number;
@@ -241,6 +256,7 @@ export interface TabSettings {
 export interface DesktopSettings {
   silent_start: boolean;
   show_dock_icon: boolean;
+  minimize_to_tray: boolean;
 }
 
 export interface CommitSettings {
@@ -268,6 +284,51 @@ export interface TokenPricingSettings {
   cache_write_per_million: number;
   /** Per-model overrides keyed by the upstream `model_id`. */
   model_prices: Record<string, ModelTokenPricing>;
+}
+
+export interface RemoteSettings {
+  enabled: boolean;
+  port: number;
+  custom_public_url: string | null;
+  auto_approve_qr_pairing: boolean;
+  local_relay_mode: boolean;
+}
+
+export interface RemotePairingCode {
+  code: string;
+  expires_at_ms: number;
+  pair_url: string;
+}
+
+export interface RemoteTargetInfo {
+  target_id: string;
+  display_name: string;
+  agent_host_version: string;
+  online: boolean;
+  connected_at_ms: number | null;
+  enrollment_generation: number;
+}
+
+export type RemoteDeviceStatus = "trusted" | "pending" | "revoked" | "rejected";
+
+export interface RemoteDeviceInfo {
+  id: string;
+  label: string;
+  verification_code: string | null;
+  created_at_ms: number;
+  last_used_at_ms: number | null;
+  status: RemoteDeviceStatus;
+}
+
+export interface RemoteStatus {
+  settings: RemoteSettings;
+  running: boolean;
+  listen_addr: string | null;
+  last_error: string | null;
+  lan_urls: string[];
+  pairing: RemotePairingCode | null;
+  targets: RemoteTargetInfo[];
+  devices: RemoteDeviceInfo[];
 }
 
 /** The prices that apply to one model: its overrides where set, global values otherwise. */
@@ -477,6 +538,8 @@ export interface OverviewMetrics {
   output_tokens: number;
   /** Estimated cost in USD over the filtered range using configured token pricing. */
   cost: number;
+  /** Token-weighted average generation speed (output tokens per second) over the filtered range. */
+  tokens_per_second: number | null;
 }
 
 export type TokenUsageGranularity = "minute" | "hour" | "day";
@@ -499,6 +562,8 @@ export interface OverviewModelUsage {
   cache_write_tokens: number;
   output_tokens: number;
   cost: number;
+  /** Token-weighted average generation speed (output tokens per second) for this model. */
+  tokens_per_second: number | null;
 }
 
 export interface Overview {
@@ -552,6 +617,8 @@ export interface LlmCall {
   estimated_output_tokens: number | null;
   /** True when the shown output count is an estimate (still running, or usage never reported). */
   output_estimated: boolean;
+  /** Generation speed in output tokens per second (excluding TTFR/TTFT when known). */
+  tokens_per_second: number | null;
   usage: LlmCallUsage | null;
   message_count: number;
   tool_count: number;
@@ -728,6 +795,8 @@ export const api = {
   setPorts: (settings: PortSettings) => request<PortSettings>("/settings/ports", { method: "PUT", body: JSON.stringify(settings) }),
   externalApiSettings: () => request<ExternalApiSettings>("/settings/external-api"),
   setExternalApiSettings: (settings: ExternalApiSettings) => request<ExternalApiSettings>("/settings/external-api", { method: "PUT", body: JSON.stringify(settings) }),
+  apiTunnelSettings: () => request<ApiTunnelStatus>("/settings/api-tunnel"),
+  setApiTunnelSettings: (settings: ApiTunnelSettings) => request<ApiTunnelStatus>("/settings/api-tunnel", { method: "PUT", body: JSON.stringify(settings) }),
   headroomSettings: () => request<HeadroomStatus>("/settings/headroom"),
   setHeadroomSettings: (settings: HeadroomSettings) => request<HeadroomStatus>("/settings/headroom", { method: "PUT", body: JSON.stringify(settings) }),
   installHeadroom: () => request<HeadroomStatus>("/settings/headroom/install", { method: "POST" }),
@@ -745,4 +814,13 @@ export const api = {
   setImageGenerationSettings: (settings: ImageGenerationSettings) => request<ImageGenerationStatus>("/settings/image-generation", { method: "PUT", body: JSON.stringify(settings) }),
   pricingSettings: () => request<TokenPricingSettings>("/settings/pricing"),
   setPricingSettings: (settings: TokenPricingSettings) => request<TokenPricingSettings>("/settings/pricing", { method: "PUT", body: JSON.stringify(settings) }),
+  remoteStatus: () => request<RemoteStatus>("/remote/status"),
+  remoteSettings: () => request<RemoteSettings>("/remote/settings"),
+  setRemoteSettings: (settings: RemoteSettings) => request<RemoteStatus>("/remote/settings", { method: "PUT", body: JSON.stringify(settings) }),
+  mintRemotePairCode: () => request<RemotePairingCode>("/remote/pair/mint", { method: "POST" }),
+  remoteDevices: () => request<{ devices: RemoteDeviceInfo[] }>("/remote/devices"),
+  revokeRemoteDevice: (deviceId: string) => request<void>(`/remote/devices/${encodeURIComponent(deviceId)}`, { method: "DELETE" }),
+  approveRemoteDevice: (deviceId: string) => request<RemoteDeviceInfo>(`/remote/devices/${encodeURIComponent(deviceId)}/approve`, { method: "POST" }),
+  rejectRemoteDevice: (deviceId: string) => request<void>(`/remote/devices/${encodeURIComponent(deviceId)}/reject`, { method: "POST" }),
+  openCursorAgentsWindow: () => request<void>("/remote/open-agents-window", { method: "POST" }),
 };

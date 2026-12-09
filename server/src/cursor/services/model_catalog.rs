@@ -14,7 +14,10 @@ use crate::{
         byok::{configured_provider_name, provider_tag},
         cursor::proxy::{self, CursorProxy},
     },
-    cursor::{protocol::proto::agent::v1 as agent, transport::TransportRegistry},
+    cursor::{
+        protocol::proto::{agent::v1 as agent, aiserver::v1 as ai},
+        transport::TransportRegistry,
+    },
     model::{format_token_count, parse_token_count, ComboConfig, ModelConfig},
     provider::{ModelOptions, ProviderModelDescriptor},
     Error, Result,
@@ -230,19 +233,28 @@ struct PickerOptions {
     efforts: Vec<String>,
     default_effort: Option<String>,
     fast: bool,
+    default_fast: bool,
 }
 
 impl PickerOptions {
     fn standard() -> Self {
-        Self::provider(&ModelOptions::manual())
-    }
-
-    /// Provider models offer exactly settings declare.
-    fn provider(options: &ModelOptions) -> Self {
+        let options = ModelOptions::manual();
         Self {
             efforts: options.efforts.clone(),
             default_effort: options.preselected_effort().map(str::to_owned),
             fast: options.fast,
+            default_fast: false,
+        }
+    }
+
+    /// Provider models offer exactly settings declare.
+    fn provider(options: &ModelOptions, provider_id: &str) -> Self {
+        Self {
+            efforts: options.efforts.clone(),
+            default_effort: options.preselected_effort().map(str::to_owned),
+            fast: options.fast,
+            // Claude OAuth accounts require extra usage credits for `speed: "fast"`.
+            default_fast: options.fast && provider_id != "dev.cursorbyok.providers.claude",
         }
     }
 }
@@ -559,6 +571,12 @@ fn available_model(model: &ModelConfig) -> AvailableModel {
         .iter()
         .filter_map(|variant| variant.legacy_slug.clone())
         .collect();
+    let (vendor_name, vendor) = infer_vendor(
+        &model.model_id,
+        &model.display_name,
+        &configured_provider_name(model),
+        None,
+    );
     AvailableModel {
         name: model.model_hash.clone(),
         default_on: true,
@@ -581,17 +599,90 @@ fn available_model(model: &ModelConfig) -> AvailableModel {
         variants,
         legacy_slugs,
         named_model_section_index: Some(1),
-        vendor_name: Some("cursor".into()),
-        vendor: Some(AvailableModelVendor {
-            id: 6,
-            display_name: "Cursor".into(),
-        }),
+        vendor_name: Some(vendor_name),
+        vendor: Some(vendor),
         model_picker_badges: vec![ModelPickerBadge {
             label: badge_label(model),
             variant: BADGE_ACCENT,
             dismiss_on_selection: false,
         }],
     }
+}
+
+fn infer_vendor(
+    model_id: &str,
+    display_name: &str,
+    provider_hint: &str,
+    brand_override: Option<&str>,
+) -> (String, AvailableModelVendor) {
+    let combined = format!(
+        "{} {} {} {}",
+        model_id.to_ascii_lowercase(),
+        display_name.to_ascii_lowercase(),
+        provider_hint.to_ascii_lowercase(),
+        brand_override.unwrap_or_default().to_ascii_lowercase(),
+    );
+    let (id, slug, label) = if combined.contains("deepseek") {
+        (ai::ModelVendorId::Deepseek, "deepseek", "DeepSeek")
+    } else if combined.contains("qwen")
+        || combined.contains("qwq")
+        || combined.contains("alibaba")
+        || combined.contains("dashscope")
+        || combined.contains("tongyi")
+    {
+        (ai::ModelVendorId::Alibaba, "alibaba", "Alibaba")
+    } else if combined.contains("mistral")
+        || combined.contains("mixtral")
+        || combined.contains("codestral")
+        || combined.contains("devstral")
+        || combined.contains("pixtral")
+        || combined.contains("ministral")
+    {
+        (ai::ModelVendorId::Mistral, "mistral", "Mistral")
+    } else if combined.contains("claude") || combined.contains("anthropic") {
+        (ai::ModelVendorId::Anthropic, "anthropic", "Anthropic")
+    } else if combined.contains("gpt")
+        || combined.contains("openai")
+        || combined.contains("codex")
+        || combined.contains("o1")
+        || combined.contains("o3")
+        || combined.contains("o4")
+    {
+        (ai::ModelVendorId::Openai, "openai", "OpenAI")
+    } else if combined.contains("gemini") || combined.contains("google") {
+        (ai::ModelVendorId::Google, "google", "Google")
+    } else if combined.contains("grok") || combined.contains("xai") {
+        (ai::ModelVendorId::Xai, "xai", "xAI")
+    } else if combined.contains("kimi") || combined.contains("moonshot") {
+        (ai::ModelVendorId::Moonshot, "moonshot", "Moonshot")
+    } else if combined.contains("nvidia") || combined.contains("nemotron") {
+        (ai::ModelVendorId::Nvidia, "nvidia", "NVIDIA")
+    } else if combined.contains("glm") || combined.contains("zhipu") || combined.contains("zai") {
+        (ai::ModelVendorId::Zai, "zai", "Z.AI")
+    } else if combined.contains("llama") || combined.contains("meta") {
+        (ai::ModelVendorId::Meta, "meta", "Meta")
+    } else {
+        let fallback_slug = brand_override
+            .filter(|brand| !brand.trim().is_empty())
+            .unwrap_or("cursor");
+        let fallback_label = brand_override
+            .filter(|brand| !brand.trim().is_empty())
+            .unwrap_or("Cursor");
+        return (
+            fallback_slug.to_owned(),
+            AvailableModelVendor {
+                id: ai::ModelVendorId::Cursor as i32,
+                display_name: fallback_label.to_owned(),
+            },
+        );
+    };
+    (
+        slug.to_owned(),
+        AvailableModelVendor {
+            id: id as i32,
+            display_name: label.to_owned(),
+        },
+    )
 }
 
 /// Cursor's `ModelPickerBadge.Variant.VARIANT_ACCENT` (blue).
@@ -748,7 +839,9 @@ fn model_variant(
             entry.display_name
         )
     };
-    let is_default = default_context && !fast && effort == options.default_effort.as_deref();
+    let is_default = default_context
+        && fast == options.default_fast
+        && effort == options.default_effort.as_deref();
     let mut parameter_values = vec![ModelParameterValue {
         id: "context".into(),
         value: context.into(),
@@ -801,7 +894,7 @@ fn available_provider_model(model: &ProviderModelDescriptor) -> AvailableModel {
         markdown_content: model.description.clone(),
     };
     let contexts = provider_context_options(model.context_window);
-    let options = PickerOptions::provider(&model.options);
+    let options = PickerOptions::provider(&model.options, &model.provider_id);
     let variants = model_variants(
         &model.id,
         &model.display_name,
@@ -813,6 +906,12 @@ fn available_provider_model(model: &ProviderModelDescriptor) -> AvailableModel {
         .iter()
         .filter_map(|variant| variant.legacy_slug.clone())
         .collect();
+    let (vendor_name, vendor) = infer_vendor(
+        &model.model_id,
+        &model.display_name,
+        &model.provider_name,
+        Some(&model.brand),
+    );
     AvailableModel {
         name: model.id.clone(),
         default_on: true,
@@ -835,11 +934,8 @@ fn available_provider_model(model: &ProviderModelDescriptor) -> AvailableModel {
         variants,
         legacy_slugs,
         named_model_section_index: Some(1),
-        vendor_name: Some(model.brand.clone()),
-        vendor: Some(AvailableModelVendor {
-            id: 6,
-            display_name: model.brand.clone(),
-        }),
+        vendor_name: Some(vendor_name),
+        vendor: Some(vendor),
         model_picker_badges: vec![ModelPickerBadge {
             label: model.provider_name.clone(),
             variant: BADGE_ACCENT,
@@ -1169,6 +1265,26 @@ mod tests {
             .unwrap();
         assert_eq!(
             default.variant_string_representation.as_deref(),
+            Some("provider:test/channel/family[context=200k,reasoning=low,fast=true]")
+        );
+
+        let mut claude_model = provider_model(
+            ModelOptions {
+                efforts: vec!["low".into(), "high".into()],
+                default_effort: Some("low".into()),
+                fast: true,
+            },
+            Some(200_000),
+        );
+        claude_model.provider_id = "dev.cursorbyok.providers.claude".into();
+        let claude = available_provider_model(&claude_model);
+        let claude_default = claude
+            .variants
+            .iter()
+            .find(|variant| variant.is_default_non_max_config == Some(true))
+            .unwrap();
+        assert_eq!(
+            claude_default.variant_string_representation.as_deref(),
             Some("provider:test/channel/family[context=200k,reasoning=low,fast=false]")
         );
     }
@@ -1182,5 +1298,23 @@ mod tests {
         assert_eq!(badge_label(&tagged), "unknown-host");
         tagged.group_name = Some("Work".into());
         assert_eq!(badge_label(&tagged), "Work");
+    }
+
+    #[test]
+    fn infer_vendor_maps_deepseek_alibaba_and_mistral_vendor_ids() {
+        let (slug, vendor) = infer_vendor("deepseek-r1", "DeepSeek R1", "OpenAI", None);
+        assert_eq!(slug, "deepseek");
+        assert_eq!(vendor.id, ai::ModelVendorId::Deepseek as i32);
+        assert_eq!(vendor.id, 10);
+
+        let (slug, vendor) = infer_vendor("qwen3-coder-plus", "Qwen3 Coder", "DashScope", None);
+        assert_eq!(slug, "alibaba");
+        assert_eq!(vendor.id, ai::ModelVendorId::Alibaba as i32);
+        assert_eq!(vendor.id, 11);
+
+        let (slug, vendor) = infer_vendor("devstral-medium", "Devstral", "Mistral", None);
+        assert_eq!(slug, "mistral");
+        assert_eq!(vendor.id, ai::ModelVendorId::Mistral as i32);
+        assert_eq!(vendor.id, 12);
     }
 }

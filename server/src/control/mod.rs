@@ -6,6 +6,7 @@ mod models;
 mod overview;
 mod providers;
 mod refusal_fallbacks;
+mod remote;
 mod service;
 mod settings;
 
@@ -207,6 +208,10 @@ pub fn api_router(service: ControlService) -> Router {
             get(settings::get_external_api).put(settings::update_external_api),
         )
         .route(
+            "/__byok-api__/api/settings/api-tunnel",
+            get(settings::get_api_tunnel).put(settings::update_api_tunnel),
+        )
+        .route(
             "/__byok-api__/api/settings/headroom",
             get(settings::get_headroom).put(settings::update_headroom),
         )
@@ -289,6 +294,47 @@ pub fn api_router(service: ControlService) -> Router {
         .route(
             "/__byok-api__/api/harness/devin/enabled",
             put(harness::set_devin_enabled),
+        )
+        .route("/__byok-api__/api/remote/status", get(remote::status))
+        .route(
+            "/__byok-api__/api/remote/settings",
+            get(remote::get_settings).put(remote::update_settings),
+        )
+        .route(
+            "/__byok-api__/api/remote/pair/mint",
+            post(remote::mint_pair_code),
+        )
+        .route(
+            "/__byok-api__/api/remote/pair-code",
+            post(remote::mint_pair_code),
+        )
+        .route(
+            "/__byok-api__/api/remote/devices",
+            get(remote::list_devices),
+        )
+        .route(
+            "/__byok-api__/api/remote/devices/{device_id}",
+            axum::routing::delete(remote::revoke_device),
+        )
+        .route(
+            "/__byok-api__/api/remote/devices/{device_id}/approve",
+            post(remote::approve_device),
+        )
+        .route(
+            "/__byok-api__/api/remote/devices/{device_id}/reject",
+            post(remote::reject_device),
+        )
+        .route(
+            "/__byok-api__/api/remote/approvals/{device_id}/approve",
+            post(remote::approve_device),
+        )
+        .route(
+            "/__byok-api__/api/remote/approvals/{device_id}/reject",
+            post(remote::reject_device),
+        )
+        .route(
+            "/__byok-api__/api/remote/open-agents-window",
+            post(remote::open_agents_window),
         )
         .with_state(service)
         .layer(desktop_cors())

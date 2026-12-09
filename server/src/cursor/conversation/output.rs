@@ -147,6 +147,17 @@ impl ConversationOutput {
         if self.context.compacting {
             self.handle.emit(&events::summary_started())?;
         }
+        if !self.context.compacting && self.context.client_supports_routed_model_update {
+            if let Some(display_name) = self
+                .context
+                .initial_model_display_name
+                .as_deref()
+                .filter(|name| !name.is_empty())
+            {
+                self.handle
+                    .emit(&events::routed_model(display_name.to_owned()))?;
+            }
+        }
         let mut worker = CheckpointWorker::spawn(
             self.store.clone(),
             self.checkpoint.clone(),
@@ -161,6 +172,9 @@ impl ConversationOutput {
         let mut completed_round = None::<ToolRoundId>;
         let mut response_text = String::new();
         let mut response_thinking = String::new();
+        let mut message_started_at_ms = None::<u64>;
+        let mut model_call_seq = 0_u32;
+        let mut current_model_call_id = None::<String>;
         let mut active_round = None::<ToolRoundId>;
         let mut active_tool_calls = HashSet::<String>::new();
         let mut interrupted_rounds = HashSet::<ToolRoundId>::new();
@@ -262,6 +276,8 @@ impl ConversationOutput {
                     RunEvent::CycleInterrupted => {
                         response_text.clear();
                         response_thinking.clear();
+                        message_started_at_ms = None;
+                        current_model_call_id = None;
                         calls.clear();
                         streams.clear();
                         presentation.discard_model_output();
@@ -280,12 +296,25 @@ impl ConversationOutput {
                         presentation.discard_model_output();
                         response_text.clear();
                         response_thinking.clear();
+                        message_started_at_ms = None;
+                        current_model_call_id = None;
                         let switched_model = self.store.model(&to).await.ok().flatten();
                         switched_from
                             .get_or_insert_with(|| (from, self.checkpoint.max_context_tokens()));
                         let context_window_tokens = switched_model
                             .as_ref()
                             .and_then(|model| model.context_window_tokens);
+                        let routed_display_name = switched_model
+                            .as_ref()
+                            .map(|model| model.display_name.clone())
+                            .filter(|name| !name.is_empty())
+                            .unwrap_or_else(|| to.clone());
+                        if !self.context.compacting
+                            && self.context.client_supports_routed_model_update
+                        {
+                            self.handle
+                                .emit(&events::routed_model(routed_display_name))?;
+                        }
                         self.reconfigure_checkpoint(&worker, to, context_window_tokens)
                             .await?;
                     }
@@ -304,13 +333,20 @@ impl ConversationOutput {
                         )?;
                         response_text.clear();
                         response_thinking.clear();
+                        message_started_at_ms = None;
+                        current_model_call_id = None;
                         calls.clear();
                         streams.clear();
                     }
-                    RunEvent::TextStart => {}
+                    RunEvent::TextStart => {
+                        if !self.context.compacting {
+                            message_started_at_ms = Some(crate::cursor::tools::runtime::now_ms());
+                        }
+                    }
                     RunEvent::TextEnd => {
                         if !self.context.compacting {
                             presentation.finish_text();
+                            message_started_at_ms = None;
                         }
                     }
                     RunEvent::TextDelta(delta) => {
@@ -318,11 +354,13 @@ impl ConversationOutput {
                         if self.context.compacting {
                             self.handle.emit(&events::summary_delta(delta))?;
                         } else {
-                            presentation.text_delta(&delta);
-                            self.emit_model_event(
-                                crate::protocol::ModelEvent::TextDelta(delta),
-                                "",
-                            )?;
+                            let started_at = *message_started_at_ms
+                                .get_or_insert_with(crate::cursor::tools::runtime::now_ms);
+                            presentation.text_delta_with_started_at(&delta, started_at);
+                            self.handle.emit(&events::text_delta_with_started_at(
+                                delta,
+                                Some(started_at),
+                            ))?;
                         }
                     }
                     RunEvent::ThinkingStart => {}
@@ -348,6 +386,7 @@ impl ConversationOutput {
                         name,
                         model_call_id,
                     } => {
+                        current_model_call_id = Some(model_call_id.clone());
                         let call = ToolCall {
                             index,
                             call_id: call_id.clone(),
@@ -428,6 +467,15 @@ impl ConversationOutput {
                         if !self.context.compacting {
                             if let Some(output_tokens) = usage.output_tokens {
                                 self.handle.emit(&events::token_delta(output_tokens))?;
+                            }
+                            if self.context.emit_model_call_usage {
+                                model_call_seq = model_call_seq.saturating_add(1);
+                                let model_call_id =
+                                    current_model_call_id.take().unwrap_or_else(|| {
+                                        format!("{}:call:{model_call_seq}", self.run.run_id())
+                                    });
+                                self.handle
+                                    .emit(&events::model_call_completed(model_call_id, usage))?;
                             }
                         }
                         if !self.context.compacting {

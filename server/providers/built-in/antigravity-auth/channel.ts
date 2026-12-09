@@ -218,7 +218,11 @@ function resolveAntigravityModel(modelId: string): string {
     lower === "claude-sonnet-4-6" ||
     lower === "claude-sonnet-4-6-thinking" ||
     lower === "claude-opus-4-6-thinking" ||
+    lower.startsWith("gemini-nano-banana") ||
     lower === "gemini-3.1-flash-image" ||
+    lower === "gemini-3.1-flash-lite-image" ||
+    lower === "gemini-3-pro-image" ||
+    lower === "gemini-2.5-flash-image" ||
     lower === "gpt-oss-120b-medium"
   ) {
     if (lower === "gemini-3.1-pro-high") return "gemini-pro-agent";
@@ -389,16 +393,28 @@ function generateRequestId(): string {
  * stay on the replica holding Gemini's implicit prefix cache. A decimal int63 digest of Cursor's
  * cacheKey gives the same per-conversation stability.
  */
+const SESSION_ENCODER = new TextEncoder();
+const SESSION_ID_CACHE = new Map<string, string>();
+const MAX_SESSION_ID_CACHE = 512;
+
 export async function antigravitySessionId(cacheKey: string): Promise<string> {
+  const cached = SESSION_ID_CACHE.get(cacheKey);
+  if (cached !== undefined) return cached;
   const digest = new Uint8Array(
     await crypto.subtle.digest(
       "SHA-256",
-      new TextEncoder().encode(`antigravity\0cursor-byok\0${cacheKey}`),
+      SESSION_ENCODER.encode(`antigravity\0cursor-byok\0${cacheKey}`),
     ),
   );
   let value = 0n;
   for (const byte of digest.subarray(0, 8)) value = (value << 8n) | BigInt(byte);
-  return (value & 0x7fff_ffff_ffff_ffffn).toString();
+  const id = (value & 0x7fff_ffff_ffff_ffffn).toString();
+  if (SESSION_ID_CACHE.size >= MAX_SESSION_ID_CACHE) {
+    const oldest = SESSION_ID_CACHE.keys().next().value;
+    if (oldest !== undefined) SESSION_ID_CACHE.delete(oldest);
+  }
+  SESSION_ID_CACHE.set(cacheKey, id);
+  return id;
 }
 
 const PROTO_TYPE_MAP: Record<string, string> = {
@@ -861,30 +877,63 @@ function sanitizeSchemaNode(
   return out;
 }
 
+const SANITIZED_SCHEMA_WEAK_CACHE = new WeakMap<object, Record<string, unknown>>();
+// Across worker turns each request arrives via JSON.parse() as fresh JS objects,
+// so key by serialized schema JSON for real cross-turn hits (bounded LRU).
+const SANITIZED_SCHEMA_JSON_CACHE = new Map<string, Record<string, unknown>>();
+const MAX_SANITIZED_SCHEMA_CACHE = 256;
+
 export function sanitizeSchema(value: unknown): Record<string, unknown> {
   if (!isPlainObject(value)) {
     return { type: "OBJECT", properties: {} };
   }
+  const weakHit = SANITIZED_SCHEMA_WEAK_CACHE.get(value);
+  if (weakHit) return weakHit;
+  let cacheKey: string | null = null;
+  try {
+    cacheKey = JSON.stringify(value);
+  } catch {
+    cacheKey = null;
+  }
+  if (cacheKey !== null) {
+    const jsonHit = SANITIZED_SCHEMA_JSON_CACHE.get(cacheKey);
+    if (jsonHit) {
+      SANITIZED_SCHEMA_WEAK_CACHE.set(value, jsonHit);
+      return jsonHit;
+    }
+  }
   const clean = sanitizeSchemaNode(value, value, new Set());
-  if (clean.type === "OBJECT") return clean;
-  if (Array.isArray(clean.anyOf)) {
+  let result: Record<string, unknown>;
+  if (clean.type === "OBJECT") {
+    result = clean;
+  } else if (Array.isArray(clean.anyOf)) {
     const mergedProps: Record<string, unknown> = {};
     for (const branch of clean.anyOf) {
       if (isPlainObject(branch) && isPlainObject(branch.properties)) {
         Object.assign(mergedProps, branch.properties);
       }
     }
-    return {
+    result = {
       type: "OBJECT",
       ...(typeof clean.description === "string" ? { description: clean.description } : {}),
       properties: mergedProps,
     };
+  } else {
+    result = {
+      type: "OBJECT",
+      ...(typeof clean.description === "string" ? { description: clean.description } : {}),
+      properties: {},
+    };
   }
-  return {
-    type: "OBJECT",
-    ...(typeof clean.description === "string" ? { description: clean.description } : {}),
-    properties: {},
-  };
+  SANITIZED_SCHEMA_WEAK_CACHE.set(value, result);
+  if (cacheKey !== null) {
+    if (SANITIZED_SCHEMA_JSON_CACHE.size >= MAX_SANITIZED_SCHEMA_CACHE) {
+      const oldest = SANITIZED_SCHEMA_JSON_CACHE.keys().next().value;
+      if (oldest !== undefined) SANITIZED_SCHEMA_JSON_CACHE.delete(oldest);
+    }
+    SANITIZED_SCHEMA_JSON_CACHE.set(cacheKey, result);
+  }
+  return result;
 }
 
 function convertToCloudCodeContents(
@@ -1029,6 +1078,30 @@ function convertToCloudCodeContents(
   };
 }
 
+const GEMINI_EXECUTION_EFFICIENCY = `<execution_efficiency>
+Batch independent Read, Grep, Glob, and Shell tool calls together in a single turn instead of making sequential one-by-one tool calls.
+Avoid re-reading files or repeating searches already in context.
+Move directly to edits or your answer once you have enough information—avoid extra exploratory steps before acting.
+</execution_efficiency>`;
+
+function gemini25ThinkingBudget(effort: string | null): number {
+  switch (effort?.toLowerCase()) {
+    case "none":
+      return 0;
+    case "minimal":
+    case "low":
+      return 1024;
+    case "high":
+      return 16384;
+    case "xhigh":
+    case "max":
+    case "ultra":
+      return 24576;
+    default:
+      return 4096;
+  }
+}
+
 async function streamCloudCode(
   accessToken: string,
   projectId: string,
@@ -1060,6 +1133,20 @@ async function streamCloudCode(
     ]
     : undefined;
 
+  const effectiveSystemInstruction =
+    tools && signatureProvider(actualModel) === "gemini"
+      ? {
+        role: "system",
+        parts: [
+          {
+            text: systemInstruction?.parts?.[0]?.text
+              ? `${systemInstruction.parts[0].text}\n\n${GEMINI_EXECUTION_EFFICIENCY}`
+              : GEMINI_EXECUTION_EFFICIENCY,
+          },
+        ],
+      }
+      : systemInstruction;
+
   const toolConfig = tools && !isGeminiArgonModel(actualModel)
     ? {
       functionCallingConfig: { mode: "AUTO" },
@@ -1077,7 +1164,12 @@ async function streamCloudCode(
     ? Math.min(input.request.maxOutputTokens, modelMaxOutput)
     : modelMaxOutput;
   const thinkingConfig = input.request.reasoning.enabled
-    ? { includeThoughts: true }
+    ? {
+      includeThoughts: true,
+      ...(actualModel.toLowerCase().startsWith("gemini-2.5-")
+        ? { thinkingBudget: gemini25ThinkingBudget(input.request.reasoning.effort) }
+        : {}),
+    }
     : undefined;
 
   const payload = {
@@ -1089,7 +1181,7 @@ async function streamCloudCode(
     enabledCreditTypes: ["GOOGLE_ONE_AI"],
     request: {
       contents,
-      ...(systemInstruction ? { systemInstruction } : {}),
+      ...(effectiveSystemInstruction ? { systemInstruction: effectiveSystemInstruction } : {}),
       ...(tools ? { tools } : {}),
       ...(toolConfig ? { toolConfig } : {}),
       generationConfig: {
@@ -1229,18 +1321,26 @@ async function streamCloudCode(
           const cachedTokens = typeof usage.cachedContentTokenCount === "number"
             ? usage.cachedContentTokenCount
             : null;
+          const candidateTokens = typeof usage.candidatesTokenCount === "number"
+            ? usage.candidatesTokenCount
+            : null;
+          const thoughtTokens = typeof usage.thoughtsTokenCount === "number"
+            ? usage.thoughtsTokenCount
+            : null;
+          // Gemini reports `thoughtsTokenCount` separately from `candidatesTokenCount`
+          // (`totalTokenCount = prompt + candidates + thoughts`). Include thinking tokens
+          // in `outputTokens` to match OpenAI and Anthropic usage semantics.
+          const outputTokens = candidateTokens !== null || thoughtTokens !== null
+            ? (candidateTokens ?? 0) + (thoughtTokens ?? 0)
+            : null;
           finalUsage = {
             inputTokens: promptTokens === null
               ? null
               : Math.max(0, promptTokens - (cachedTokens ?? 0)),
-            outputTokens: typeof usage.candidatesTokenCount === "number"
-              ? usage.candidatesTokenCount
-              : null,
+            outputTokens,
             totalTokens: typeof usage.totalTokenCount === "number" ? usage.totalTokenCount : null,
             cacheReadTokens: cachedTokens,
-            reasoningTokens: typeof usage.thoughtsTokenCount === "number"
-              ? usage.thoughtsTokenCount
-              : null,
+            reasoningTokens: thoughtTokens,
           };
         }
 

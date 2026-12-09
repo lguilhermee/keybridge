@@ -5,4 +5,4 @@ pub mod cursor;
 pub mod devin;
 mod router;
 
-pub use router::router;
+pub use router::{router, router_with_remote};

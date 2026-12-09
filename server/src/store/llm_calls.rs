@@ -149,6 +149,16 @@ impl Store {
         Ok(())
     }
 
+    pub async fn record_llm_request_bytes(&self, call_id: &str, byte_count: i64) -> Result<()> {
+        let _write = self.writes.lock_background().await;
+        sqlx::query("UPDATE llm_calls SET request_bytes = ? WHERE call_id = ?")
+            .bind(byte_count)
+            .bind(call_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     pub async fn record_llm_response_headers(
         &self,
         call_id: &str,

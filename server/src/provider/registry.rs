@@ -47,11 +47,11 @@ pub struct ProviderRegistry {
 }
 
 struct RegistryInner {
-    store: Store,
     runtime: ProviderRuntime,
     catalog: ProviderCatalog,
     state: ProviderStateStore,
     headroom: crate::headroom::HeadroomRuntime,
+    clients: crate::network::NetworkClients,
     entries: RwLock<Option<Vec<ProviderEntry>>>,
     workers: Mutex<HashMap<String, Arc<ProviderWorker>>>,
     oauth_sessions: Mutex<HashMap<String, OAuthSession>>,
@@ -184,14 +184,25 @@ impl ProviderRegistry {
         app_version: String,
         headroom: crate::headroom::HeadroomRuntime,
     ) -> Result<Self> {
+        let clients = crate::network::NetworkClients::new(store.clone());
+        Self::managed_with_clients(store, runtime, app_version, headroom, clients)
+    }
+
+    pub fn managed_with_clients(
+        _store: Store,
+        runtime: ProviderRuntime,
+        app_version: String,
+        headroom: crate::headroom::HeadroomRuntime,
+        clients: crate::network::NetworkClients,
+    ) -> Result<Self> {
         let data = ProviderDataStore::managed()?;
         Ok(Self {
             inner: Arc::new(RegistryInner {
-                store,
                 runtime,
                 catalog: ProviderCatalog::managed(app_version)?,
                 state: ProviderStateStore::new(data),
                 headroom,
+                clients,
                 entries: RwLock::new(None),
                 workers: Mutex::new(HashMap::new()),
                 oauth_sessions: Mutex::new(HashMap::new()),
@@ -1703,8 +1714,8 @@ impl ProviderRegistry {
                     entry,
                     executable.to_path_buf(),
                     self.inner.catalog.loader().clone(),
-                    self.inner.store.clone(),
                     self.inner.headroom.clone(),
+                    self.inner.clients.clone(),
                 ))
             })
             .clone()

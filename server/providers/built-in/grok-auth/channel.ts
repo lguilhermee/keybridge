@@ -70,7 +70,14 @@ async function invoke(
           reasoning: { enabled: false, effort: null },
           latency: "standard",
         },
-        headers: { authorization: `Bearer ${data.accessToken}` },
+        headers: {
+          authorization: `Bearer ${data.accessToken}`,
+          // xAI routes requests sharing x-grok-conv-id to the same inference cluster
+          // for dramatically higher prompt-prefix cache hit rates across turns.
+          ...(input.request.cacheKey !== null
+            ? { "x-grok-conv-id": input.request.cacheKey }
+            : {}),
+        },
       },
       output,
       context,

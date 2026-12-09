@@ -22,10 +22,13 @@ use crate::{
     },
     protocol::{is_valid_response_event, ModelEvent, Protocol},
     provider::{ProviderDescriptor, ProviderRegistry, ProviderRuntime, ProviderRuntimeStatus},
+    remote::{PairingCodeInfo, RemoteDeviceInfo, RemoteHub, RemoteListenerRuntime, RemoteStatus},
     store::{
-        CommitSettings, DesktopSettings, ExternalApiSettings, PortSettings, ProxySettings,
-        ProxySettingsInput, StatisticsStorage, Store, TabSettings, TokenPricingSettings,
+        ApiTunnelSettings, CommitSettings, DesktopSettings, ExternalApiSettings, PortSettings,
+        ProxySettings, ProxySettingsInput, RemoteSettings, StatisticsStorage, Store, TabSettings,
+        TokenPricingSettings,
     },
+    tunnel::{ApiTunnelRuntime, ApiTunnelStatus},
     Error, Result,
 };
 
@@ -42,6 +45,8 @@ pub struct ControlService {
     providers: ProviderRegistry,
     clients: crate::network::NetworkClients,
     headroom: crate::headroom::HeadroomRuntime,
+    remote: RemoteListenerRuntime,
+    api_tunnel: ApiTunnelRuntime,
     model_tests: Arc<Mutex<BTreeMap<String, CancellationToken>>>,
 }
 
@@ -124,6 +129,8 @@ pub struct CallSummary {
     /// The shown output count is provisional: the call is still running or it
     /// finished without the provider reporting usage, so only the estimate is known.
     pub output_estimated: bool,
+    /// Generation speed in output tokens per second (excluding TTFR/TTFT when known).
+    pub tokens_per_second: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -165,8 +172,60 @@ impl ControlService {
         clients: crate::network::NetworkClients,
         headroom: crate::headroom::HeadroomRuntime,
     ) -> Result<Self> {
+        let remote_hub = RemoteHub::new(store.clone(), Some(providers.clone()));
+        let remote = RemoteListenerRuntime::new(remote_hub.clone());
+        Self::with_remote(
+            store,
+            protocol,
+            provider_runtime,
+            providers,
+            clients,
+            headroom,
+            remote,
+        )
+    }
+
+    pub fn with_remote(
+        store: Store,
+        protocol: Arc<dyn Protocol>,
+        provider_runtime: ProviderRuntime,
+        providers: ProviderRegistry,
+        clients: crate::network::NetworkClients,
+        headroom: crate::headroom::HeadroomRuntime,
+        remote: RemoteListenerRuntime,
+    ) -> Result<Self> {
+        let tunnel_router = crate::api::byok::tunnel_router(
+            store.clone(),
+            providers.clone(),
+            protocol.clone(),
+            None,
+        );
+        let api_tunnel = ApiTunnelRuntime::new(store.clone(), clients.clone(), tunnel_router)?;
+        Self::with_runtimes(
+            store,
+            protocol,
+            provider_runtime,
+            providers,
+            clients,
+            headroom,
+            remote,
+            api_tunnel,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_runtimes(
+        store: Store,
+        protocol: Arc<dyn Protocol>,
+        provider_runtime: ProviderRuntime,
+        providers: ProviderRegistry,
+        clients: crate::network::NetworkClients,
+        headroom: crate::headroom::HeadroomRuntime,
+        remote: RemoteListenerRuntime,
+        api_tunnel: ApiTunnelRuntime,
+    ) -> Result<Self> {
         Ok(Self {
-            cursor_harness: CursorHarness::new(store.clone())?,
+            cursor_harness: CursorHarness::with_remote(store.clone(), Some(remote.hub().clone()))?,
             codex_harness: CodexHarness::managed(store.clone(), providers.clone())?,
             claude_code_harness: ClaudeCodeHarness::managed(store.clone(), providers.clone())?,
             antigravity_harness: AntigravityHarness::managed(store.clone(), providers.clone())?,
@@ -177,8 +236,61 @@ impl ControlService {
             providers,
             clients,
             headroom,
+            remote,
+            api_tunnel,
             model_tests: Arc::new(Mutex::new(BTreeMap::new())),
         })
+    }
+
+    pub fn api_tunnel_status(&self) -> ApiTunnelStatus {
+        self.api_tunnel.status()
+    }
+
+    pub async fn set_api_tunnel_settings(
+        &self,
+        settings: ApiTunnelSettings,
+    ) -> Result<ApiTunnelStatus> {
+        self.api_tunnel.apply(settings).await
+    }
+
+    pub fn remote_runtime(&self) -> &RemoteListenerRuntime {
+        &self.remote
+    }
+
+    pub async fn remote_status(&self) -> Result<RemoteStatus> {
+        self.remote.status().await
+    }
+
+    pub async fn remote_settings(&self) -> Result<RemoteSettings> {
+        self.store.remote_settings().await
+    }
+
+    pub async fn set_remote_settings(&self, settings: RemoteSettings) -> Result<RemoteStatus> {
+        self.remote.apply_settings(settings).await
+    }
+
+    pub async fn mint_remote_pair_code(&self) -> Result<PairingCodeInfo> {
+        Ok(self.remote.hub().mint_pair_code().await)
+    }
+
+    pub async fn remote_devices(&self) -> Result<Vec<RemoteDeviceInfo>> {
+        self.remote.hub().list_devices().await
+    }
+
+    pub async fn revoke_remote_device(&self, id: &str) -> Result<()> {
+        self.remote.hub().revoke_device(id).await
+    }
+
+    pub async fn approve_remote_device(&self, id: &str) -> Result<RemoteDeviceInfo> {
+        self.remote.hub().approve_challenge(id).await
+    }
+
+    pub async fn reject_remote_device(&self, id: &str) -> Result<()> {
+        self.remote.hub().reject_challenge(id).await
+    }
+
+    pub fn open_cursor_agents_window(&self) -> Result<()> {
+        self.cursor_harness.open_agents_window()
     }
 
     pub fn cursor_harness(&self) -> &CursorHarness {
@@ -512,6 +624,17 @@ impl ControlService {
             let descriptor = self.providers.model_descriptor(model_hash).await?;
             model.display_name = Some(descriptor.display_name);
             model.max_output_tokens = Some(descriptor.max_output_tokens.unwrap_or(65_536));
+            if descriptor.options.fast
+                && descriptor.provider_id != "dev.cursorbyok.providers.claude"
+            {
+                model.latency = crate::model::ModelLatency::Fast;
+            }
+            if let Some(effort) = descriptor.options.preselected_effort() {
+                model.reasoning = crate::model::ReasoningSpec {
+                    enabled: true,
+                    effort: Some(effort.to_owned()),
+                };
+            }
         } else {
             let configured = self
                 .store
@@ -609,20 +732,25 @@ impl ControlService {
         }
         let tokens_estimated = output_tokens.is_none();
         let output_tokens = output_tokens.unwrap_or_else(|| estimate_output_tokens(&output));
+        let duration_ms = elapsed.as_millis().min(u128::from(u64::MAX)) as u64;
+        let first_valid_response_ms = first_valid_response_at.map(|first| {
+            first
+                .duration_since(started)
+                .as_millis()
+                .min(u128::from(u64::MAX)) as u64
+        });
+        let generation_ms = crate::model::generation_duration_ms(
+            duration_ms.min(i64::MAX as u64) as i64,
+            first_valid_response_ms.map(|ms| ms.min(i64::MAX as u64) as i64),
+            None,
+        );
         Ok(ModelConnectivityResult {
-            duration_ms: elapsed.as_millis().min(u128::from(u64::MAX)) as u64,
-            first_valid_response_ms: first_valid_response_at.map(|first| {
-                first
-                    .duration_since(started)
-                    .as_millis()
-                    .min(u128::from(u64::MAX)) as u64
-            }),
+            duration_ms,
+            first_valid_response_ms,
             output_tokens,
-            tokens_per_second: if elapsed.is_zero() {
-                0.0
-            } else {
-                output_tokens as f64 / elapsed.as_secs_f64()
-            },
+            tokens_per_second: generation_ms
+                .and_then(|ms| crate::model::compute_tokens_per_second(output_tokens, ms))
+                .unwrap_or(0.0),
             tokens_estimated,
             output,
         })
@@ -706,11 +834,13 @@ impl ControlService {
             .map(|call| {
                 let route = call_route(&call.run_id);
                 let output_estimated = output_is_estimated(&call);
+                let tokens_per_second = crate::model::call_tokens_per_second(&call);
                 CallSummary {
                     call,
                     call_kind: "provider_llm",
                     route,
                     output_estimated,
+                    tokens_per_second,
                 }
             })
             .collect::<Vec<_>>();
@@ -732,6 +862,7 @@ impl ControlService {
             let cursor_trace = self.cursor_trace_detail(&call.run_id).await?;
             let route = call_route(&call.run_id);
             let output_estimated = output_is_estimated(&call);
+            let tokens_per_second = crate::model::call_tokens_per_second(&call);
             return Ok(CallDetail {
                 request: self.store.llm_call_request(call_id).await?,
                 response_chunks: self.store.llm_call_chunks(call_id).await?,
@@ -740,6 +871,7 @@ impl ControlService {
                     call_kind: "provider_llm",
                     route,
                     output_estimated,
+                    tokens_per_second,
                 },
                 cursor_trace,
             });
@@ -969,6 +1101,7 @@ fn official_call(trace: CursorRunTraceSummary) -> CallSummary {
         call_kind: "cursor_official",
         route: "cursor_official",
         output_estimated: trace.status == "running",
+        tokens_per_second: None,
     }
 }
 
@@ -1015,7 +1148,7 @@ async fn discover_models_from_endpoint(
         ProtocolType::Provider => {
             return Err(Error::Config(
                 "provider channels discover models through their provider".into(),
-            ))
+            ));
         }
     };
     models.sort();

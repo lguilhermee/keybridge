@@ -1,7 +1,8 @@
 //! Owns reusable outbound HTTP clients configured from persisted proxy settings.
 
-use std::{sync::Arc, time::Duration};
+use std::{io::Write, sync::Arc, time::Duration};
 
+use flate2::{write::GzEncoder, Compression};
 use tokio::sync::RwLock;
 
 use crate::{
@@ -10,6 +11,49 @@ use crate::{
 };
 
 const LOCAL_NO_PROXY: &str = "localhost,127.0.0.0/8,::1";
+const MIN_GZIP_REQUEST_BYTES: usize = 4 * 1024;
+
+/// Hosts verified to accept `Content-Encoding: gzip` on JSON POST inference requests.
+pub(crate) fn supports_gzip_request_body(host: &str) -> bool {
+    matches!(
+        host.to_ascii_lowercase().as_str(),
+        "daily-cloudcode-pa.googleapis.com"
+            | "cloudcode-pa.googleapis.com"
+            | "daily-cloudcode-pa.sandbox.googleapis.com"
+            | "api.anthropic.com"
+            | "chatgpt.com"
+    )
+}
+
+/// Compresses large POST request bodies with fast gzip when the target host is verified
+/// to accept `Content-Encoding: gzip` and no encoding header is already present.
+pub(crate) fn maybe_gzip_request_body(
+    host: &str,
+    headers: &mut reqwest::header::HeaderMap,
+    body: Vec<u8>,
+) -> Vec<u8> {
+    if body.len() < MIN_GZIP_REQUEST_BYTES
+        || !supports_gzip_request_body(host)
+        || headers.contains_key(reqwest::header::CONTENT_ENCODING)
+    {
+        return body;
+    }
+    let mut encoder = GzEncoder::new(Vec::with_capacity(body.len() / 4), Compression::fast());
+    if encoder.write_all(&body).is_err() {
+        return body;
+    }
+    let Ok(compressed) = encoder.finish() else {
+        return body;
+    };
+    if compressed.len() >= body.len() {
+        return body;
+    }
+    headers.insert(
+        reqwest::header::CONTENT_ENCODING,
+        reqwest::header::HeaderValue::from_static("gzip"),
+    );
+    compressed
+}
 
 #[derive(Clone)]
 pub struct NetworkClients {
@@ -21,6 +65,8 @@ pub struct NetworkClients {
 struct ClientCache {
     default: Option<reqwest::Client>,
     cursor: Option<reqwest::Client>,
+    provider: Option<reqwest::Client>,
+    emulated_direct: Option<wreq::Client>,
     protocol: Option<(Duration, reqwest::Client)>,
 }
 
@@ -61,6 +107,50 @@ impl NetworkClients {
         Ok(client)
     }
 
+    pub async fn provider_client(&self) -> Result<reqwest::Client> {
+        if let Some(client) = self.cache.read().await.provider.clone() {
+            return Ok(client);
+        }
+        let mut cache = self.cache.write().await;
+        if let Some(client) = cache.provider.clone() {
+            return Ok(client);
+        }
+        let client = client_builder(&self.store)
+            .await?
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(30))
+            .build()?;
+        cache.provider = Some(client.clone());
+        Ok(client)
+    }
+
+    pub async fn emulated_direct_client(&self) -> Result<wreq::Client> {
+        if let Some(client) = self.cache.read().await.emulated_direct.clone() {
+            return Ok(client);
+        }
+        let mut cache = self.cache.write().await;
+        if let Some(client) = cache.emulated_direct.clone() {
+            return Ok(client);
+        }
+        let client = emulated_client_direct(&self.store).await?;
+        cache.emulated_direct = Some(client.clone());
+        Ok(client)
+    }
+
+    pub async fn emulated_client(&self, use_egress_pool: bool) -> Result<(wreq::Client, bool)> {
+        if !use_egress_pool {
+            return Ok((self.emulated_direct_client().await?, false));
+        }
+        let config = egress_config();
+        let needs_custom_client = config
+            .as_ref()
+            .is_some_and(|config| !config.proxies.is_empty() || config.source_ipv6.is_some());
+        if !needs_custom_client {
+            return Ok((self.emulated_direct_client().await?, false));
+        }
+        emulated_client(&self.store, true).await
+    }
+
     pub async fn protocol_client(&self, timeout: Duration) -> Result<reqwest::Client> {
         if let Some((_, client)) = self
             .cache
@@ -98,14 +188,24 @@ impl NetworkClients {
 /// rustls. Linux uses rustls because wreq's BoringSSL is linked under the
 /// same `ssl`/`crypto` names and collides with OpenSSL at link time.
 pub fn tls_builder() -> reqwest::ClientBuilder {
-    #[cfg(target_os = "linux")]
-    {
-        reqwest::Client::builder().use_rustls_tls()
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        reqwest::Client::builder().use_native_tls()
-    }
+    let builder = {
+        #[cfg(target_os = "linux")]
+        {
+            reqwest::Client::builder().use_rustls_tls()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            reqwest::Client::builder().use_native_tls()
+        }
+    };
+    builder
+        .tcp_nodelay(true)
+        .pool_max_idle_per_host(16)
+        .pool_idle_timeout(Duration::from_secs(90))
+        .http2_adaptive_window(true)
+        .http2_keep_alive_interval(Some(Duration::from_secs(20)))
+        .http2_keep_alive_timeout(Duration::from_secs(10))
+        .http2_keep_alive_while_idle(true)
 }
 
 pub fn blocking_tls_builder() -> reqwest::blocking::ClientBuilder {
@@ -144,7 +244,11 @@ pub async fn emulated_client_builder(store: &Store) -> Result<wreq::ClientBuilde
     let tls_options = wreq::tls::TlsOptions::builder()
         .cipher_list(EMULATED_CIPHER_LIST)
         .build();
-    let mut builder = wreq::Client::builder().tls_options(tls_options);
+    let mut builder = wreq::Client::builder()
+        .tls_options(tls_options)
+        .tcp_nodelay(true)
+        .pool_max_idle_per_host(16)
+        .pool_idle_timeout(Duration::from_secs(90));
     if settings.mode.is_custom() {
         builder = builder.proxy(emulated_custom_proxy(&settings)?);
     }
@@ -373,5 +477,52 @@ mod tests {
                 .is_err(),
             "loopback destination unexpectedly reached the configured proxy"
         );
+    }
+
+    #[test]
+    fn maybe_gzip_request_body_compresses_large_verified_hosts_only() {
+        use flate2::read::GzDecoder;
+        use std::io::Read;
+
+        let raw = "hello world repeated json payload "
+            .repeat(400)
+            .into_bytes();
+        assert!(raw.len() > MIN_GZIP_REQUEST_BYTES);
+
+        // Verified host compresses and round-trips cleanly.
+        let mut headers = reqwest::header::HeaderMap::new();
+        let compressed = maybe_gzip_request_body(
+            "daily-cloudcode-pa.googleapis.com",
+            &mut headers,
+            raw.clone(),
+        );
+        assert!(compressed.len() < raw.len());
+        assert_eq!(
+            headers
+                .get(reqwest::header::CONTENT_ENCODING)
+                .and_then(|v| v.to_str().ok()),
+            Some("gzip")
+        );
+        let mut decoded = Vec::new();
+        GzDecoder::new(&compressed[..])
+            .read_to_end(&mut decoded)
+            .unwrap();
+        assert_eq!(decoded, raw);
+
+        // Unverified host stays uncompressed.
+        let mut unverified_headers = reqwest::header::HeaderMap::new();
+        let untouched =
+            maybe_gzip_request_body("api.example.test", &mut unverified_headers, raw.clone());
+        assert_eq!(untouched, raw);
+        assert!(!unverified_headers.contains_key(reqwest::header::CONTENT_ENCODING));
+
+        // Small body stays uncompressed even on verified hosts.
+        let small = b"{\"small\":true}".to_vec();
+        let mut small_headers = reqwest::header::HeaderMap::new();
+        assert_eq!(
+            maybe_gzip_request_body("api.anthropic.com", &mut small_headers, small.clone()),
+            small
+        );
+        assert!(!small_headers.contains_key(reqwest::header::CONTENT_ENCODING));
     }
 }

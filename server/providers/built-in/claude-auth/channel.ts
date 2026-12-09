@@ -70,8 +70,8 @@ async function streamMessages(
   emit: (event: ModelEvent) => void,
 ): Promise<void> {
   const blockTypes = new Map<number, string>();
-  const thinkingText = new Map<number, string>();
-  const thinkingSignatures = new Map<number, string>();
+  const thinkingText = new Map<number, string[]>();
+  const thinkingSignatures = new Map<number, string[]>();
   const thinkingBlocks: JsonValue[] = [];
   let finish: "stop" | "length" | "tool-use" | null = null;
   let sawTool = false;
@@ -90,8 +90,8 @@ async function streamMessages(
     if (kind === "text") {
       emit({ type: "text-end" });
     } else if (kind === "thinking") {
-      const thinking = thinkingText.get(index) ?? "";
-      const signature = thinkingSignatures.get(index) ?? "";
+      const thinking = thinkingText.get(index)?.join("") ?? "";
+      const signature = thinkingSignatures.get(index)?.join("") ?? "";
       if (signature) {
         thinkingBlocks.push({ type: "thinking", thinking, signature });
       }
@@ -135,8 +135,8 @@ async function streamMessages(
         if (blockKind === "text") {
           emit({ type: "text-start" });
         } else if (blockKind === "thinking") {
-          thinkingText.set(index, "");
-          thinkingSignatures.set(index, "");
+          thinkingText.set(index, []);
+          thinkingSignatures.set(index, []);
           emit({ type: "thinking-start" });
         } else if (blockKind === "redacted_thinking") {
           thinkingBlocks.push(block as JsonValue);
@@ -164,23 +164,30 @@ async function streamMessages(
             emit({ type: "text-start" });
           } else if (deltaKind === "thinking_delta" || deltaKind === "signature_delta") {
             blockTypes.set(index, "thinking");
-            thinkingText.set(index, "");
-            thinkingSignatures.set(index, "");
+            thinkingText.set(index, []);
+            thinkingSignatures.set(index, []);
             emit({ type: "thinking-start" });
           }
         }
         if (deltaKind === "text_delta" && typeof delta.text === "string") {
           emit({ type: "text-delta", text: delta.text });
         } else if (deltaKind === "thinking_delta" && typeof delta.thinking === "string") {
-          thinkingText.set(index, (thinkingText.get(index) ?? "") + delta.thinking);
+          let chunks = thinkingText.get(index);
+          if (!chunks) {
+            chunks = [];
+            thinkingText.set(index, chunks);
+          }
+          chunks.push(delta.thinking);
           if (delta.thinking) emit({ type: "thinking-delta", text: delta.thinking });
         } else if (
           deltaKind === "signature_delta" && typeof delta.signature === "string"
         ) {
-          thinkingSignatures.set(
-            index,
-            (thinkingSignatures.get(index) ?? "") + delta.signature,
-          );
+          let chunks = thinkingSignatures.get(index);
+          if (!chunks) {
+            chunks = [];
+            thinkingSignatures.set(index, chunks);
+          }
+          chunks.push(delta.signature);
         } else if (
           deltaKind === "input_json_delta" && typeof delta.partial_json === "string"
         ) {
@@ -281,6 +288,7 @@ export const claudeChannel: ChannelSupport = {
       };
     }
     let data: AccountData = { ...accountData(input.resource) };
+    let dataChanged = false;
     let emitted = false;
     const emit = (event: ModelEvent) => {
       emitted = true;
@@ -300,6 +308,7 @@ export const claudeChannel: ChannelSupport = {
           try {
             const tokens = await refreshAccessToken(data.refreshToken!, context);
             data = { ...data, ...tokens };
+            dataChanged = true;
           } catch {
             return invalidResource("Claude token refresh failed");
           }
@@ -324,10 +333,9 @@ export const claudeChannel: ChannelSupport = {
           throw new StreamError(error.status, error.message, error.kind);
         }
         await streamMessages(response.lines, nameMap, emit);
-        return {
-          status: "completed",
-          patch: { privateData: data },
-        };
+        return dataChanged
+          ? { status: "completed", patch: { privateData: data } }
+          : { status: "completed" };
       } catch (error) {
         const message = redact(
           error instanceof Error ? error.message : String(error),
@@ -339,6 +347,7 @@ export const claudeChannel: ChannelSupport = {
           try {
             const tokens = await refreshAccessToken(data.refreshToken, context);
             data = { ...data, ...tokens };
+            dataChanged = true;
             continue;
           } catch (refreshError) {
             return invalidResource(redact(
@@ -361,11 +370,9 @@ export const claudeChannel: ChannelSupport = {
             patch: await quotaExhaustedPatch(data, message, context),
           };
         }
-        return {
-          status: "request-error",
-          message,
-          patch: { privateData: data },
-        };
+        return dataChanged
+          ? { status: "request-error", message, patch: { privateData: data } }
+          : { status: "request-error", message };
       }
     }
     return invalidResource("Claude credential renewal failed");

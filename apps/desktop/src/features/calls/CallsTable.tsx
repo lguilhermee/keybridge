@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { LlmCall, TokenPricingSettings } from "../../shared/api";
 import { pricingForModel } from "../../shared/api";
 import { ScrollableContent } from "../../shared/virtual/ScrollableContent";
-import { formatCompactInteger, formatInteger } from "../../shared/utils/numberFormat";
+import { formatCompactInteger, formatInteger, formatTps } from "../../shared/utils/numberFormat";
 import styles from "./CallsTable.module.scss";
 
 export type CallRow = { kind: "call"; call: LlmCall };
@@ -40,6 +40,20 @@ export function callCost(call: LlmCall, pricing: TokenPricingSettings): number |
   return Number.isFinite(cost) ? cost : null;
 }
 
+export function callTps(call: LlmCall, now = Date.now()): number | null {
+  if (call.status !== "running") return call.tokens_per_second;
+  const output = call.output_tokens ?? (call.output_estimated ? call.estimated_output_tokens : null);
+  if (output == null || output <= 0) return null;
+  const durationMs = Math.max(0, now - call.created_at_ms);
+  if (durationMs <= 0) return null;
+  const firstMs = call.ttfr_ms ?? call.ttft_ms;
+  const generationMs = firstMs != null && firstMs >= 0 && firstMs < durationMs
+    ? durationMs - firstMs
+    : durationMs;
+  if (generationMs <= 0) return null;
+  return output / (generationMs / 1000);
+}
+
 export function formatCost(cost: number | null) {
   if (cost == null) return "-";
   return `$${cost.toFixed(cost !== 0 && Math.abs(cost) < 0.01 ? 4 : 2)}`;
@@ -67,6 +81,7 @@ const HEADERS = () => [
   t("Input"),
   t("Cached"),
   t("Output"),
+  t("TPS"),
   t("Cost"),
   t("Duration"),
 ];
@@ -104,7 +119,10 @@ export function CallsTable({ rows, selectedCallId, pricing, onSelect, emptyText 
 
 function CallRowView({ call, pricing, selected, onSelect }: { call: LlmCall; pricing: TokenPricingSettings; selected: boolean; onSelect: (call: LlmCall) => void }) {
   const output = call.output_tokens ?? (call.output_estimated ? call.estimated_output_tokens : null);
-  const duration = call.duration_ms ?? (call.status === "running" ? Math.max(0, Date.now() - call.created_at_ms) : null);
+  const now = Date.now();
+  const duration = call.duration_ms ?? (call.status === "running" ? Math.max(0, now - call.created_at_ms) : null);
+  const tps = callTps(call, now);
+  const tpsText = formatTps(tps);
   return <tr
     className={[styles.callRow, selected ? styles.selected : "", call.status === "running" ? styles.running : ""].filter(Boolean).join(" ")}
     data-selected={selected || undefined}
@@ -121,6 +139,9 @@ function CallRowView({ call, pricing, selected, onSelect }: { call: LlmCall; pri
     <td title={formatInteger(cachedTokens(call))}>{cachedTokens(call) === 0 && call.cache_read_tokens == null && call.cache_write_tokens == null ? "-" : formatCompactInteger(cachedTokens(call))}</td>
     <td title={output == null ? undefined : formatInteger(output)}>
       {output == null ? "-" : formatCompactInteger(output)}{call.output_estimated && output != null ? <span className={styles.estimated}>{t("(est.)")}</span> : null}
+    </td>
+    <td title={tps == null ? undefined : `${tps.toFixed(2)} ${t("tokens/s")}`}>
+      {tpsText ?? "-"}{call.output_estimated && tpsText != null ? <span className={styles.estimated}>{t("(est.)")}</span> : null}
     </td>
     <td title={(() => { const cost = callCost(call, pricing); return cost == null ? undefined : `$${cost.toFixed(6)}`; })()}>{formatCost(callCost(call, pricing))}</td>
     <td>{formatDuration(duration)}</td>

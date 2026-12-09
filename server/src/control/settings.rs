@@ -8,9 +8,9 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use crate::store::{
-    CommitPromptLocale, CommitSettings, DesktopSettings, ExternalApiSettings, HeadroomSettings,
-    ImageGenerationSettings, PortSettings, ProxySettings, ProxySettingsInput, StatisticsStorage,
-    StatisticsStorageScope, TabSettings, TokenPricingSettings,
+    ApiTunnelSettings, CommitPromptLocale, CommitSettings, DesktopSettings, ExternalApiSettings,
+    HeadroomSettings, ImageGenerationSettings, PortSettings, ProxySettings, ProxySettingsInput,
+    StatisticsStorage, StatisticsStorageScope, TabSettings, TokenPricingSettings,
 };
 
 use super::{ControlService, ObservabilitySettings};
@@ -48,6 +48,19 @@ pub async fn update_external_api(
     Json(settings): Json<ExternalApiSettings>,
 ) -> Result<Json<ExternalApiSettings>> {
     Ok(Json(service.set_external_api_settings(settings).await?))
+}
+
+pub async fn get_api_tunnel(
+    State(service): State<ControlService>,
+) -> Result<Json<crate::tunnel::ApiTunnelStatus>> {
+    Ok(Json(service.api_tunnel_status()))
+}
+
+pub async fn update_api_tunnel(
+    State(service): State<ControlService>,
+    Json(settings): Json<ApiTunnelSettings>,
+) -> Result<Json<crate::tunnel::ApiTunnelStatus>> {
+    Ok(Json(service.set_api_tunnel_settings(settings).await?))
 }
 
 pub async fn get_headroom(

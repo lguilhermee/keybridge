@@ -35,7 +35,12 @@ pub(crate) fn from_exec(
     let read_image = read_image(wire_result);
     let (mut content, is_error) = output::output(wire_result, call)?;
     if let Some(image) = &read_image {
-        content = format!("Read image file: {}", image.path);
+        if matches!(
+            wire_result,
+            Message::ReadResult(_) | Message::RedactedReadResult(_)
+        ) {
+            content = format!("Read image file: {}", image.path);
+        }
     }
     let mut rendered = match &pending.stage {
         ExecStage::DynamicMcp(definition) => {
@@ -125,9 +130,10 @@ fn computer_use_image(result: &pb::ComputerUseResult) -> Option<ReadImage> {
                 .filter(|p| !p.is_empty())
                 .and_then(|p| std::fs::read(p).ok())
         })?;
+    let mime_type = image_mime_type(&data).unwrap_or("image/png");
     Some(ReadImage {
         data,
-        mime_type: "image/png".into(),
+        mime_type: mime_type.into(),
         path: success.screenshot_path.clone().unwrap_or_default(),
     })
 }

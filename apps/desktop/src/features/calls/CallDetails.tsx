@@ -1,6 +1,8 @@
 import type { CallDetail } from "../../shared/api";
 import { JsonEditor } from "../../shared/ui/JsonEditor";
 import { Tabs, type TabItem } from "../../shared/ui/Tabs";
+import { formatTps } from "../../shared/utils/numberFormat";
+import { callTps } from "./CallsTable";
 import styles from "./CallDetails.module.scss";
 
 const show = (value: string | number | null) => value ?? "-";
@@ -9,6 +11,12 @@ const outputValue = (call: CallDetail["call"]) => {
   const output = call.output_tokens ?? (call.output_estimated ? call.estimated_output_tokens : null);
   if (output == null) return "-";
   return call.output_estimated ? `${output} ${t("(est.)")}` : output;
+};
+const tpsValue = (call: CallDetail["call"]) => {
+  const tps = formatTps(callTps(call));
+  if (tps == null) return "-";
+  const base = `${tps} ${t("tokens/s")}`;
+  return call.output_estimated ? `${base} ${t("(est.)")}` : base;
 };
 
 export function CallDetails({ detail }: { detail: CallDetail }) {
@@ -34,6 +42,7 @@ export function CallDetails({ detail }: { detail: CallDetail }) {
     ["HTTP Status", show(call.http_status)],
     ["Created At", `${call.created_at_ms} - ${new Date(call.created_at_ms).toLocaleString()}`],
     [t("Duration"), timing(call.duration_ms)],
+    ["TPS", tpsValue(call)],
     ["TTFB", timing(call.ttfb_ms)],
     ["TTFR", timing(call.ttfr_ms)],
     ["TTFT", timing(call.ttft_ms)],

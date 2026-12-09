@@ -58,7 +58,7 @@ pub(super) async fn start(
 
     match normalized(&call.name).as_str() {
         "shell" | "bash" | "read" | "delete" | "grep" | "glob" | "readlints" | "task"
-        | "callmcptool" | "fetchmcpresource" | "getmcptools" => {
+        | "callmcptool" | "fetchmcpresource" | "getmcptools" | "computeruse" => {
             exec::start(runtime, call, context).await
         }
         "write" | "strreplace" | "editnotebook" => edit::start(runtime, call, context).await,
@@ -159,4 +159,85 @@ pub(super) fn normalized(name: &str) -> String {
         .filter(|character| character.is_ascii_alphanumeric())
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cursor::tools::tool_call_result::tool_result_channel;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn computer_use_dispatches_to_exec_server_message_and_completes_with_screenshot() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+
+        let runtime = CursorToolRuntime::default();
+        let (results, _receiver) = tool_result_channel();
+        let call = ToolCall {
+            index: 0,
+            call_id: "cu-call-1".into(),
+            model_call_id: "model-1".into(),
+            name: "ComputerUse".into(),
+            arguments_text: String::new(),
+            arguments: json!({
+                "description": "Take a screenshot",
+                "actions": [{ "type": "screenshot" }]
+            }),
+            argument_error: None,
+        };
+        let started = start(
+            &runtime,
+            &results,
+            &call,
+            1,
+            &BTreeMap::new(),
+            &ExecContext::default(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(started.completion.is_none());
+        assert_eq!(started.messages.len(), 1);
+        let Some(pb::agent_server_message::Message::ExecServerMessage(exec)) =
+            &started.messages[0].message
+        else {
+            panic!("expected ExecServerMessage for ComputerUse");
+        };
+        assert!(matches!(
+            exec.message,
+            Some(pb::exec_server_message::Message::ComputerUseArgs(_))
+        ));
+
+        let response = pb::ExecClientMessage {
+            id: exec.id,
+            exec_id: call.call_id.clone(),
+            message: Some(pb::exec_client_message::Message::ComputerUseResult(
+                pb::ComputerUseResult {
+                    result: Some(pb::computer_use_result::Result::Success(
+                        pb::ComputerUseSuccess {
+                            action_count: 1,
+                            duration_ms: 42,
+                            screenshot: Some(STANDARD.encode(b"fake-png")),
+                            log: Some("captured".into()),
+                            ..Default::default()
+                        },
+                    )),
+                },
+            )),
+            ..Default::default()
+        };
+        let event = crate::cursor::tools::codec::client_event(&response, &runtime)
+            .await
+            .unwrap();
+        let crate::cursor::tools::codec::ClientExecEvent::Completed(mut completion) = event else {
+            panic!("expected Completed event");
+        };
+        assert!(!completion.result().is_error);
+        assert!(completion.result().content.contains("1 actions in 42ms"));
+        assert!(completion.result().content.contains("captured"));
+        let image = completion
+            .take_read_image()
+            .expect("screenshot should attach as ReadImage");
+        assert_eq!(image.data, b"fake-png");
+    }
 }

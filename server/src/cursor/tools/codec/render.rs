@@ -265,6 +265,7 @@ pub fn render_tool_call(call: &ToolCall, completed: bool) -> Result<pb::ToolCall
                 args: Some(pb::McpAuthArgs {
                     server_identifier: server_identifier.into(),
                     tool_call_id: call.call_id.clone(),
+                    ..Default::default()
                 }),
                 result: None,
             })),
@@ -541,6 +542,7 @@ pub fn render_tool_call(call: &ToolCall, completed: bool) -> Result<pb::ToolCall
                 tool_call_id: call.call_id.clone(),
                 actions: super::request::computer_use_actions(call).unwrap_or_default(),
                 description: optional("description"),
+                ..Default::default()
             })
         }
         _ => {}

@@ -7,7 +7,7 @@ use axum::{
 use prost::Message;
 use serde_json::Value;
 
-use crate::{api::cursor::proxy, local_app, Result};
+use crate::{api::cursor::proxy, cursor::protocol::proto::aiserver::v1 as ai, local_app, Result};
 
 const LOCAL_AUTH_ID: &str = "cursor-local-user";
 const LOCAL_EMAIL: &str = "cursor@ai.com";
@@ -32,30 +32,6 @@ struct GetUserMetaResponse {
     #[prost(string, optional, tag = "4")]
     workos_id: Option<String>,
     #[prost(string, optional, tag = "5")]
-    profile_picture_url: Option<String>,
-}
-
-#[derive(Clone, PartialEq, Message)]
-struct GetMeResponse {
-    #[prost(string, tag = "1")]
-    auth_id: String,
-    #[prost(int32, tag = "2")]
-    user_id: i32,
-    #[prost(string, optional, tag = "3")]
-    email: Option<String>,
-    #[prost(string, optional, tag = "4")]
-    first_name: Option<String>,
-    #[prost(string, optional, tag = "5")]
-    last_name: Option<String>,
-    #[prost(string, optional, tag = "8")]
-    created_at: Option<String>,
-    #[prost(bool, optional, tag = "9")]
-    is_enterprise_user: Option<bool>,
-    #[prost(string, optional, tag = "11")]
-    email_domain_type: Option<String>,
-    #[prost(string, optional, tag = "12")]
-    country: Option<String>,
-    #[prost(string, optional, tag = "13")]
     profile_picture_url: Option<String>,
 }
 
@@ -179,21 +155,112 @@ pub async fn get_me(
     Extension(upstream): Extension<proxy::CursorProxy>,
     request: Request<Body>,
 ) -> Result<Response<Body>> {
+    local_or_forward(upstream, request, || proto(local_get_me_response())).await
+}
+
+fn local_get_me_response() -> ai::GetMeResponse {
+    ai::GetMeResponse {
+        auth_id: LOCAL_AUTH_ID.into(),
+        user_id: 1,
+        email: Some(LOCAL_EMAIL.into()),
+        first_name: Some("Cursor".into()),
+        last_name: Some("Local".into()),
+        created_at: Some(chrono::Utc::now().to_rfc3339()),
+        is_enterprise_user: Some(false),
+        email_domain_type: Some("personal".into()),
+        country: Some("US".into()),
+        profile_picture_url: None,
+        has_individual_plan: Some(true),
+        membership_type: Some("ultra".into()),
+    }
+}
+
+pub async fn get_plan_info(
+    Extension(upstream): Extension<proxy::CursorProxy>,
+    request: Request<Body>,
+) -> Result<Response<Body>> {
+    local_or_forward(upstream, request, || proto(local_plan_info_response())).await
+}
+
+fn local_plan_info_response() -> ai::GetPlanInfoResponse {
+    let now = chrono::Utc::now();
+    let cycle_end = (now + chrono::Duration::days(30)).timestamp_millis();
+    ai::GetPlanInfoResponse {
+        plan_info: Some(ai::get_plan_info_response::PlanInfo {
+            plan_name: "Ultra".into(),
+            included_amount_cents: LOCAL_ULTRA_PLAN_INCLUDED_CENTS,
+            price: Some("$200/mo".into()),
+            billing_cycle_end: Some(cycle_end),
+            plan_owner: ai::get_plan_info_response::PlanOwner::Stripe as i32,
+            included_usage_period: ai::get_plan_info_response::IncludedUsagePeriod::Monthly as i32,
+            included_usage_resets_at: Some(cycle_end),
+            cancels_at: None,
+            trial_ends_at: None,
+            grok_bot_trial_ends_at: None,
+            standing: ai::get_plan_info_response::Standing::Unspecified as i32,
+            renews_at: Some(cycle_end),
+            restore_by: None,
+        }),
+        is_merged: false,
+    }
+}
+
+pub async fn is_on_new_pricing(
+    Extension(upstream): Extension<proxy::CursorProxy>,
+    request: Request<Body>,
+) -> Result<Response<Body>> {
     local_or_forward(upstream, request, || {
-        proto(GetMeResponse {
-            auth_id: LOCAL_AUTH_ID.into(),
-            user_id: 1,
-            email: Some(LOCAL_EMAIL.into()),
-            first_name: Some("Cursor".into()),
-            last_name: Some("Local".into()),
-            created_at: Some(chrono::Utc::now().to_rfc3339()),
-            is_enterprise_user: Some(false),
-            email_domain_type: Some("personal".into()),
-            country: Some("US".into()),
-            profile_picture_url: None,
+        proto(ai::IsOnNewPricingResponse {
+            is_on_new_pricing: true,
+            is_opted_out: false,
+            has_auto_spillover: false,
+            dashboard_user_id: Some(1),
+            has_tiered_self_serve_team_spillover: false,
         })
     })
     .await
+}
+
+pub async fn get_current_billing_cycle(
+    Extension(upstream): Extension<proxy::CursorProxy>,
+    request: Request<Body>,
+) -> Result<Response<Body>> {
+    local_or_forward(upstream, request, || {
+        proto(local_current_billing_cycle_response())
+    })
+    .await
+}
+
+fn local_current_billing_cycle_response() -> ai::GetCurrentBillingCycleResponse {
+    let now = chrono::Utc::now();
+    ai::GetCurrentBillingCycleResponse {
+        start_date_epoch_millis: (now - chrono::Duration::days(1)).timestamp_millis(),
+        end_date_epoch_millis: (now + chrono::Duration::days(30)).timestamp_millis(),
+    }
+}
+
+pub async fn get_user_organizations(
+    Extension(upstream): Extension<proxy::CursorProxy>,
+    request: Request<Body>,
+) -> Result<Response<Body>> {
+    local_or_forward(upstream, request, || {
+        proto(ai::GetUserOrganizationsResponse {})
+    })
+    .await
+}
+
+pub async fn use_mc_auth_sot(
+    Extension(upstream): Extension<proxy::CursorProxy>,
+    request: Request<Body>,
+) -> Result<Response<Body>> {
+    let origin = request.headers().get(header::ORIGIN).cloned();
+    local_or_forward(upstream, request, || local_use_mc_auth_sot(origin)).await
+}
+
+fn local_use_mc_auth_sot(origin: Option<HeaderValue>) -> Result<Response<Body>> {
+    let mut response = json(serde_json::json!({ "enabled": false }))?;
+    apply_cors_origin(&mut response, origin);
+    Ok(response)
 }
 
 pub async fn get_teams(
@@ -266,6 +333,11 @@ pub async fn stripe_profile(request: Request<Body>) -> Result<Response<Body>> {
 
 fn local_stripe_profile(origin: Option<HeaderValue>) -> Result<Response<Body>> {
     let mut response = json(ultra_profile())?;
+    apply_cors_origin(&mut response, origin);
+    Ok(response)
+}
+
+fn apply_cors_origin(response: &mut Response<Body>, origin: Option<HeaderValue>) {
     if let Some(origin) = origin {
         response
             .headers_mut()
@@ -278,7 +350,6 @@ fn local_stripe_profile(origin: Option<HeaderValue>) -> Result<Response<Body>> {
             .headers_mut()
             .insert(header::VARY, HeaderValue::from_static("Origin"));
     }
-    Ok(response)
 }
 
 async fn local_or_forward(
@@ -402,5 +473,52 @@ mod tests {
             response.headers().get(header::CONTENT_TYPE),
             Some(&HeaderValue::from_static("application/json"))
         );
+    }
+
+    #[test]
+    fn get_me_response_populates_grok_build_individual_ultra_fields() {
+        let encoded = local_get_me_response().encode_to_vec();
+        let decoded = ai::GetMeResponse::decode(encoded.as_slice()).unwrap();
+        assert_eq!(decoded.has_individual_plan, Some(true));
+        assert_eq!(decoded.membership_type.as_deref(), Some("ultra"));
+    }
+
+    #[test]
+    fn plan_info_and_billing_cycle_encode_expected_wire_fields() {
+        let plan =
+            ai::GetPlanInfoResponse::decode(local_plan_info_response().encode_to_vec().as_slice())
+                .unwrap();
+        let info = plan.plan_info.expect("plan_info must be present");
+        assert_eq!(info.plan_name, "Ultra");
+        assert_eq!(info.included_amount_cents, 20_000);
+        assert_eq!(
+            info.plan_owner,
+            ai::get_plan_info_response::PlanOwner::Stripe as i32
+        );
+        assert_eq!(
+            info.included_usage_period,
+            ai::get_plan_info_response::IncludedUsagePeriod::Monthly as i32
+        );
+
+        let cycle = ai::GetCurrentBillingCycleResponse::decode(
+            local_current_billing_cycle_response()
+                .encode_to_vec()
+                .as_slice(),
+        )
+        .unwrap();
+        assert!(cycle.start_date_epoch_millis > 0);
+        assert!(cycle.end_date_epoch_millis > cycle.start_date_epoch_millis);
+    }
+
+    #[tokio::test]
+    async fn local_use_mc_auth_sot_returns_disabled_json() {
+        let response = local_use_mc_auth_sot(None).unwrap();
+        assert_eq!(
+            response.headers().get(header::CONTENT_TYPE),
+            Some(&HeaderValue::from_static("application/json"))
+        );
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let parsed: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(parsed, serde_json::json!({ "enabled": false }));
     }
 }

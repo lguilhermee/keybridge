@@ -1162,6 +1162,7 @@ fn completion_run_for_call(
                                     tool_call_id: Some(tool_call_id.into()),
                                     ..Default::default()
                                 }],
+                                ..Default::default()
                             },
                         ),
                     ),
@@ -1201,6 +1202,7 @@ fn shell_completion_run(
                                     tool_call_id: Some("shell-call".into()),
                                     ..Default::default()
                                 }],
+                                ..Default::default()
                             },
                         ),
                     ),

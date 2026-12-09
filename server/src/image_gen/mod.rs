@@ -448,6 +448,14 @@ mod tests {
         );
         assert_eq!(backend_for_model("dall-e-3"), Some(ImageBackend::Codex));
         assert_eq!(
+            backend_for_model("gemini-nano-banana-3"),
+            Some(ImageBackend::Antigravity)
+        );
+        assert_eq!(
+            backend_for_model("nano-banana-3"),
+            Some(ImageBackend::Antigravity)
+        );
+        assert_eq!(
             backend_for_model("gemini-nano-banana-2.1"),
             Some(ImageBackend::Antigravity)
         );
@@ -457,6 +465,10 @@ mod tests {
         );
         assert_eq!(
             backend_for_model("gemini-3.1-flash-image"),
+            Some(ImageBackend::Antigravity)
+        );
+        assert_eq!(
+            backend_for_model("gemini-3.1-flash-lite-image"),
             Some(ImageBackend::Antigravity)
         );
         assert_eq!(

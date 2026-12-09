@@ -15,8 +15,10 @@ use crate::{
     local_app::{CodexHarness, CursorHarness},
     protocol::ProtocolRouter,
     provider::{ProviderRegistry, ProviderRuntime},
+    remote::{RemoteHub, RemoteListenerRuntime},
     search::WebCache,
     store::Store,
+    tunnel::ApiTunnelRuntime,
     Result,
 };
 
@@ -30,6 +32,8 @@ pub struct App {
     antigravity: crate::local_app::AntigravityHarness,
     devin: crate::local_app::DevinHarness,
     headroom: crate::headroom::HeadroomRuntime,
+    remote: RemoteListenerRuntime,
+    api_tunnel: ApiTunnelRuntime,
     store: Store,
 }
 
@@ -48,11 +52,12 @@ impl App {
         let provider_runtime = ProviderRuntime::managed()?;
         let clients = crate::network::NetworkClients::new(store.clone());
         let headroom = crate::headroom::HeadroomRuntime::new(store.clone(), clients.clone());
-        let providers = ProviderRegistry::managed(
+        let providers = ProviderRegistry::managed_with_clients(
             store.clone(),
             provider_runtime.clone(),
             config.app_version.clone(),
             headroom.clone(),
+            clients.clone(),
         )?;
         let protocol = std::sync::Arc::new(ProtocolRouter::new(
             store.clone(),
@@ -62,17 +67,24 @@ impl App {
             config.protocol_request_timeout,
             config.protocol_stream_idle_timeout,
         ));
+        let native_forwarder = api::byok::NativeForwarder::new(
+            store.clone(),
+            clients.clone(),
+            headroom.clone(),
+            config.protocol_request_timeout,
+            config.protocol_stream_idle_timeout,
+        );
         let byok = api::byok::router(
             store.clone(),
             providers.clone(),
             protocol.clone(),
-            Some(api::byok::NativeForwarder::new(
-                store.clone(),
-                clients.clone(),
-                headroom.clone(),
-                config.protocol_request_timeout,
-                config.protocol_stream_idle_timeout,
-            )),
+            Some(native_forwarder.clone()),
+        );
+        let byok_tunnel_router = api::byok::tunnel_router(
+            store.clone(),
+            providers.clone(),
+            protocol.clone(),
+            Some(native_forwarder),
         );
         let devin_api = api::devin::router(store.clone(), providers.clone(), protocol.clone());
         let registry = TransportRegistry::with_providers(
@@ -83,20 +95,25 @@ impl App {
             providers.clone(),
             crate::config::managed_data_dir()?.join("rules"),
         );
-        let control = control::ControlService::new(
+        let remote_hub = RemoteHub::new(store.clone(), Some(providers.clone()));
+        let remote = RemoteListenerRuntime::new(remote_hub.clone());
+        let api_tunnel = ApiTunnelRuntime::new(store.clone(), clients.clone(), byok_tunnel_router)?;
+        let control = control::ControlService::with_runtimes(
             store.clone(),
             protocol,
             provider_runtime,
             providers,
             clients.clone(),
             headroom.clone(),
+            remote.clone(),
+            api_tunnel.clone(),
         )?;
         let harness = control.cursor_harness().clone();
         let codex = control.codex_harness().clone();
         let claude_code = control.claude_code_harness().clone();
         let antigravity = control.antigravity_harness().clone();
         let devin = control.devin_harness().clone();
-        let mut router = api::router(registry.clone(), clients)?
+        let mut router = api::router_with_remote(registry.clone(), clients, remote_hub)?
             .merge(byok)
             .merge(devin_api);
         router = match &config.console {
@@ -117,6 +134,8 @@ impl App {
             antigravity,
             devin,
             headroom,
+            remote,
+            api_tunnel,
             store,
             config,
         })
@@ -175,12 +194,20 @@ impl App {
         self.claude_code.refresh().await;
         self.antigravity.refresh().await;
         self.devin.refresh().await;
+        if let Err(error) = self.remote.start_from_persisted().await {
+            tracing::warn!(%error, "failed to initialize phone remote control listener");
+        }
+        if let Err(error) = self.api_tunnel.start_from_persisted().await {
+            tracing::warn!(%error, "failed to initialize public API tunnel");
+        }
         let registry = self.registry;
         let harness = self.harness;
         let codex = self.codex;
         let claude_code = self.claude_code;
         let antigravity = self.antigravity;
         let devin = self.devin;
+        let remote = self.remote;
+        let api_tunnel = self.api_tunnel;
         let graceful = shutdown.clone();
         let server = axum::serve(listener, self.router)
             .with_graceful_shutdown(async move {
@@ -192,6 +219,8 @@ impl App {
         let headroom = self.headroom;
         tokio::select! {
             result = &mut server => {
+                api_tunnel.shutdown().await;
+                remote.shutdown().await;
                 headroom.shutdown().await;
                 if let Err(error) = harness.disable().await {
                     tracing::warn!(%error, "failed to disable Cursor harness after server stop");
@@ -211,6 +240,8 @@ impl App {
                 result?
             },
             () = shutdown.cancelled() => {
+                api_tunnel.shutdown().await;
+                remote.shutdown().await;
                 headroom.shutdown().await;
                 if let Err(error) = harness.disable().await {
                     tracing::warn!(%error, "failed to disable Cursor harness during shutdown");

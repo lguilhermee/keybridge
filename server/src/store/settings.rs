@@ -19,9 +19,10 @@ const ANTIGRAVITY_TAKEOVER_KEY: &str = "antigravity_takeover";
 const DEVIN_TAKEOVER_KEY: &str = "devin_takeover";
 const HEADROOM_SETTINGS_KEY: &str = "headroom";
 const IMAGE_GENERATION_SETTINGS_KEY: &str = "image_generation";
+const API_TUNNEL_SETTINGS_KEY: &str = "api_tunnel";
 
 pub const DEFAULT_CODEX_IMAGE_MODEL: &str = "gpt-image-2";
-pub const DEFAULT_ANTIGRAVITY_IMAGE_MODEL: &str = "gemini-nano-banana-2.1";
+pub const DEFAULT_ANTIGRAVITY_IMAGE_MODEL: &str = "gemini-nano-banana-3";
 
 /// Embedded default system prompts for commit message generation.
 pub const DEFAULT_COMMIT_PROMPT_ZH_CN: &str = include_str!("../../prompt/cursor/commit/zh-CN.md");
@@ -80,6 +81,11 @@ pub struct ExternalApiSettings {
     pub api_key: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+pub struct ApiTunnelSettings {
+    pub enabled: bool,
+}
+
 /// The top-level model keys of the Codex `config.toml`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub struct CodexSelection {
@@ -95,6 +101,9 @@ pub struct CodexTakeover {
     /// config and restored when Keybridge is removed from it.
     #[serde(default)]
     pub previous: Option<CodexSelection>,
+    /// The last model selected while Codex was connected to Keybridge.
+    #[serde(default)]
+    pub last_model: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -268,6 +277,8 @@ pub struct DesktopSettings {
     pub silent_start: bool,
     #[serde(default = "default_true")]
     pub show_dock_icon: bool,
+    #[serde(default = "default_true")]
+    pub minimize_to_tray: bool,
 }
 
 impl Default for DesktopSettings {
@@ -275,6 +286,7 @@ impl Default for DesktopSettings {
         Self {
             silent_start: false,
             show_dock_icon: true,
+            minimize_to_tray: true,
         }
     }
 }
@@ -426,6 +438,33 @@ impl Store {
         let _write = self.writes.lock().await;
         sqlx::query("INSERT INTO service_settings(setting_key, value_json, updated_at_ms) VALUES (?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms")
             .bind(EXTERNAL_API_SETTINGS_KEY)
+            .bind(value_json)
+            .bind(now_ms())
+            .execute(&self.pool)
+            .await?;
+        Ok(settings)
+    }
+
+    pub async fn api_tunnel_settings(&self) -> Result<ApiTunnelSettings> {
+        let value = sqlx::query_scalar::<_, String>(
+            "SELECT value_json FROM service_settings WHERE setting_key = ?",
+        )
+        .bind(API_TUNNEL_SETTINGS_KEY)
+        .fetch_optional(&self.pool)
+        .await?;
+        value
+            .map(|value| serde_json::from_str(&value).map_err(Into::into))
+            .unwrap_or_else(|| Ok(ApiTunnelSettings::default()))
+    }
+
+    pub async fn set_api_tunnel_settings(
+        &self,
+        settings: ApiTunnelSettings,
+    ) -> Result<ApiTunnelSettings> {
+        let value_json = serde_json::to_string(&settings)?;
+        let _write = self.writes.lock().await;
+        sqlx::query("INSERT INTO service_settings(setting_key, value_json, updated_at_ms) VALUES (?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET value_json = excluded.value_json, updated_at_ms = excluded.updated_at_ms")
+            .bind(API_TUNNEL_SETTINGS_KEY)
             .bind(value_json)
             .bind(now_ms())
             .execute(&self.pool)
@@ -1094,5 +1133,42 @@ mod tests {
                 .unwrap(),
             settings
         );
+    }
+
+    #[tokio::test]
+    async fn desktop_settings_defaults_minimize_to_tray_true_and_persists() {
+        let directory = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", directory.path().join("test.db").display());
+        let store = Store::connect(&url).await.unwrap();
+
+        let default = store.desktop_settings().await.unwrap();
+        assert!(default.minimize_to_tray);
+
+        let legacy = r#"{"silent_start":true,"show_dock_icon":false}"#;
+        let parsed: super::DesktopSettings = serde_json::from_str(legacy).unwrap();
+        assert!(parsed.minimize_to_tray);
+
+        store
+            .set_desktop_settings(super::DesktopSettings {
+                silent_start: true,
+                show_dock_icon: false,
+                minimize_to_tray: false,
+            })
+            .await
+            .unwrap();
+        assert!(!store.desktop_settings().await.unwrap().minimize_to_tray);
+    }
+
+    #[tokio::test]
+    async fn api_tunnel_settings_persists() {
+        let directory = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", directory.path().join("test.db").display());
+        let store = Store::connect(&url).await.unwrap();
+        assert!(!store.api_tunnel_settings().await.unwrap().enabled);
+        store
+            .set_api_tunnel_settings(super::ApiTunnelSettings { enabled: true })
+            .await
+            .unwrap();
+        assert!(store.api_tunnel_settings().await.unwrap().enabled);
     }
 }

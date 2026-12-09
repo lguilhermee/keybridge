@@ -126,7 +126,12 @@ export function parseModels(body: Record<string, any>): ModelDefinition[] {
     seen.add(id);
     const family = model.modelInfo?.modelFamilyUid;
     const key = typeof family === "string" && family ? family : id;
-    families.set(key, [...(families.get(key) ?? []), model]);
+    let group = families.get(key);
+    if (!group) {
+      group = [];
+      families.set(key, group);
+    }
+    group.push(model);
   }
   return [...families].map(([familyId, models]) => familyDefinition(familyId, models));
 }

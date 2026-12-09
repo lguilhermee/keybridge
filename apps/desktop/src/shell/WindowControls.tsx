@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
 import { Icon } from "../shared/ui/Icon";
@@ -43,7 +44,7 @@ export function WindowControls() {
       className={styles.button}
       aria-label={t("Minimize window")}
       title={t("Minimize window")}
-      onClick={() => void appWindow.minimize()}
+      onClick={() => void invoke("minimize_window").catch(() => appWindow.minimize())}
     >
       <Icon icon={windowMinimizeIcon} size="1.1em" />
     </button>

@@ -111,7 +111,10 @@ impl CodexHarness {
             let document = config::load(&self.inner.config_path)?;
             let connected = self.target().await?.is_some_and(|target| {
                 let slugs = target.slugs();
-                config::matches(&document, &self.connection(&target, &slugs))
+                config::matches(
+                    &document,
+                    &self.connection(&target, &slugs, takeover.last_model.as_deref()),
+                )
             });
             if connected {
                 model = config::selected_model(&document);
@@ -204,12 +207,18 @@ impl CodexHarness {
         }))
     }
 
-    fn connection<'a>(&'a self, target: &'a Target, slugs: &'a [String]) -> config::Connection<'a> {
+    fn connection<'a>(
+        &'a self,
+        target: &'a Target,
+        slugs: &'a [String],
+        last_model: Option<&'a str>,
+    ) -> config::Connection<'a> {
         config::Connection {
             base_url: &target.base_url,
             api_key: &target.api_key,
             catalog_path: self.inner.catalog_path.to_str().unwrap_or_default(),
             models: slugs,
+            last_model,
         }
     }
 
@@ -232,7 +241,7 @@ impl CodexHarness {
 
     async fn connect(&self, takeover: &mut CodexTakeover, target: &Target) -> Result<()> {
         let slugs = target.slugs();
-        let connection = self.connection(target, &slugs);
+        let connection = self.connection(target, &slugs, takeover.last_model.as_deref());
         if connection.catalog_path.is_empty() {
             return Err(Error::Config(
                 "Keybridge data directory is not a valid UTF-8 path".into(),
@@ -263,6 +272,13 @@ impl CodexHarness {
     async fn disconnect(&self, takeover: &mut CodexTakeover) -> Result<()> {
         if self.inner.config_path.exists() {
             let mut document = config::load(&self.inner.config_path)?;
+            if config::selects_keybridge(&document) {
+                let selected = config::selected_model(&document);
+                if selected.is_some() && selected != takeover.last_model {
+                    takeover.last_model = selected;
+                    self.inner.store.set_codex_takeover(takeover).await?;
+                }
+            }
             config::disconnect(
                 &mut document,
                 &takeover.previous.clone().unwrap_or_default(),

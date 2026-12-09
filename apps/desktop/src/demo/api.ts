@@ -1,6 +1,8 @@
 import {
   pricingForModel,
   type AntigravityHarnessStatus,
+  type ApiTunnelSettings,
+  type ApiTunnelStatus,
   type CallDetail,
   type CodexHarnessStatus,
   type ClaudeCodeHarnessStatus,
@@ -80,6 +82,7 @@ const calls: LlmCall[] = Array.from({ length: 24 }, (_, index) => {
     error_message: failed ? "Mock provider rate limit" : null,
     estimated_output_tokens: null,
     output_estimated: false,
+    tokens_per_second: failed ? null : (820 + index * 43) / (((1_420 + index * 71) - (290 + index * 15)) / 1000),
     usage: {
       input_tokens: 4_800 + index * 337,
       context_input_tokens: 8_220 + index * 607,
@@ -144,6 +147,16 @@ let devinStatus: DevinHarnessStatus = {
 let detailed = true;
 let portSettings = { proxy_port: 0, service_port: 0 };
 let externalApiSettings: ExternalApiSettings = { enabled: false, api_key: "" };
+let apiTunnelStatus: ApiTunnelStatus = {
+  enabled: false,
+  state: "disabled",
+  provider: "cloudflare",
+  public_url: null,
+  api_base_url: null,
+  detail: null,
+  downloaded_bytes: 0,
+  total_bytes: null,
+};
 let proxySettings: ProxySettings = {
   mode: "default",
   address: "",
@@ -155,7 +168,7 @@ let tabSettings: TabSettings = { mode: "public", address: "" };
 let imageGenSettings: ImageGenerationStatus = {
   mode: "auto",
   codexModel: "gpt-image-2",
-  antigravityModel: "gemini-nano-banana-2.1",
+  antigravityModel: "gemini-nano-banana-3",
   codexReady: true,
   antigravityReady: true,
 };
@@ -283,6 +296,36 @@ export function installDemoApi() {
       externalApiSettings = body as ExternalApiSettings;
       return json(externalApiSettings);
     }
+    if (path === "/settings/api-tunnel" && method === "GET") return json(apiTunnelStatus);
+    if (path === "/settings/api-tunnel") {
+      const enabled = Boolean((body as ApiTunnelSettings | null)?.enabled);
+      if (enabled) {
+        if (!externalApiSettings.api_key) externalApiSettings.api_key = "kb-demo-tunnel-key";
+        externalApiSettings.enabled = true;
+        apiTunnelStatus = {
+          enabled: true,
+          state: "running",
+          provider: "cloudflare",
+          public_url: "https://keybridge-demo.trycloudflare.com",
+          api_base_url: "https://keybridge-demo.trycloudflare.com/v1",
+          detail: null,
+          downloaded_bytes: 0,
+          total_bytes: null,
+        };
+      } else {
+        apiTunnelStatus = {
+          enabled: false,
+          state: "disabled",
+          provider: "cloudflare",
+          public_url: null,
+          api_base_url: null,
+          detail: null,
+          downloaded_bytes: 0,
+          total_bytes: null,
+        };
+      }
+      return json(apiTunnelStatus);
+    }
     if (path === "/settings/storage/statistics" && method === "GET") return json(storage);
     if (path === "/settings/storage/statistics") {
       const scope = (body as { scope?: string } | null)?.scope ?? "details";
@@ -310,7 +353,7 @@ export function installDemoApi() {
       pricingSettings = body as TokenPricingSettings;
       return json(pricingSettings);
     }
-    if (path === "/settings/desktop" && method === "GET") return json({ silent_start: false, show_dock_icon: true });
+    if (path === "/settings/desktop" && method === "GET") return json({ silent_start: false, show_dock_icon: true, minimize_to_tray: true });
     if (path === "/settings/desktop") return json(body);
     if (path === "/desktop/open-external-url") {
       const target = (body as { url?: string } | null)?.url;
@@ -393,6 +436,7 @@ function createOverview(params: URLSearchParams): Overview {
       cache_write_tokens: totals.cacheWrite,
       output_tokens: totals.output,
       cost: byModel.reduce((sum, model) => sum + model.cost, 0),
+      tokens_per_second: byModel.length > 0 ? 74.2 : null,
     },
     token_usage_granularity: granularity,
     token_usage_series: series,
@@ -401,7 +445,7 @@ function createOverview(params: URLSearchParams): Overview {
 }
 
 function createByModel(): OverviewModelUsage[] {
-  const groups = new Map<string, OverviewModelUsage>();
+  const groups = new Map<string, OverviewModelUsage & { tpsTokens: number; tpsGenMs: number }>();
   for (const call of calls) {
     const group = groups.get(call.model_id) ?? {
       model_id: call.model_id,
@@ -412,15 +456,24 @@ function createByModel(): OverviewModelUsage[] {
       cache_write_tokens: 0,
       output_tokens: 0,
       cost: 0,
+      tokens_per_second: null,
+      tpsTokens: 0,
+      tpsGenMs: 0,
     };
     group.calls += 1;
     group.input_tokens += call.input_tokens ?? 0;
     group.cache_read_tokens += call.cache_read_tokens ?? 0;
     group.cache_write_tokens += call.cache_write_tokens ?? 0;
     group.output_tokens += call.output_tokens ?? 0;
+    if ((call.output_tokens ?? 0) > 0 && call.duration_ms && call.duration_ms > 0) {
+      const first = call.ttfr_ms ?? call.ttft_ms;
+      const genMs = first != null && first >= 0 && first < call.duration_ms ? call.duration_ms - first : call.duration_ms;
+      group.tpsTokens += call.output_tokens ?? 0;
+      group.tpsGenMs += genMs;
+    }
     groups.set(call.model_id, group);
   }
-  return Array.from(groups.values()).map((group) => {
+  return Array.from(groups.values()).map(({ tpsTokens, tpsGenMs, ...group }) => {
     const prices = pricingForModel(pricingSettings, group.model_id);
     return {
       ...group,
@@ -428,6 +481,7 @@ function createByModel(): OverviewModelUsage[] {
         + group.cache_read_tokens * prices.cacheRead
         + group.cache_write_tokens * prices.cacheWrite
         + group.output_tokens * prices.output) / 1_000_000,
+      tokens_per_second: tpsTokens > 0 && tpsGenMs > 0 ? tpsTokens / (tpsGenMs / 1000) : null,
     };
   }).sort((a, b) => (b.input_tokens + b.cache_read_tokens + b.cache_write_tokens + b.output_tokens)
     - (a.input_tokens + a.cache_read_tokens + a.cache_write_tokens + a.output_tokens));

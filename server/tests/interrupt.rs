@@ -319,6 +319,7 @@ async fn client_heartbeat_returns_a_server_protocol_heartbeat() {
         Some(pb::agent_server_message::Message::InteractionUpdate(
             pb::InteractionUpdate {
                 message: Some(pb::interaction_update::Message::Heartbeat(_)),
+                ..
             }
         ))
     ));
@@ -430,7 +431,8 @@ async fn runtime_cancel_action_aborts_active_exec_before_clean_end_stream() {
             &server.message,
             Some(pb::agent_server_message::Message::InteractionUpdate(
                 pb::InteractionUpdate {
-                    message: Some(pb::interaction_update::Message::TurnEnded(_))
+                    message: Some(pb::interaction_update::Message::TurnEnded(_)),
+                    ..
                 }
             ))
         ) {
@@ -2158,6 +2160,7 @@ async fn wait_for_turn_ended(
             Some(pb::agent_server_message::Message::InteractionUpdate(
                 pb::InteractionUpdate {
                     message: Some(pb::interaction_update::Message::TurnEnded(_)),
+                    ..
                 }
             ))
         );

@@ -28,3 +28,9 @@ export function formatCompactInteger(value: number) {
   const fractionDigits = Math.abs(scaled) < 100 ? 1 : 0;
   return `${trimTrailingZeros(scaled.toFixed(fractionDigits))}${unit.suffix}`;
 }
+
+export function formatTps(value: number | null | undefined): string | null {
+  if (value == null || !Number.isFinite(value) || value <= 0) return null;
+  if (value >= 1_000) return formatCompactInteger(value);
+  return value.toFixed(1);
+}

@@ -35,6 +35,11 @@ export async function writeSilentStart(silentStart: boolean): Promise<void> {
   await api.setDesktopSettings({ ...settings, silent_start: silentStart });
 }
 
+export async function writeMinimizeToTray(minimizeToTray: boolean): Promise<void> {
+  const settings = await readDesktopSettings();
+  await api.setDesktopSettings({ ...settings, minimize_to_tray: minimizeToTray });
+}
+
 export async function writeDockIconVisibility(visible: boolean): Promise<void> {
   const settings = await readDesktopSettings();
   await setDockVisibility(visible);

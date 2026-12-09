@@ -56,6 +56,7 @@ let snapshot: AppSnapshot = {
       cache_write_tokens: 0,
       output_tokens: 0,
       cost: 0,
+      tokens_per_second: null,
     },
     token_usage_granularity: "day",
     token_usage_series: [],

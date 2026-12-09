@@ -1,4 +1,4 @@
-import { formatCompactInteger, formatInteger } from "../../../shared/utils/numberFormat";
+import { formatCompactInteger, formatInteger, formatTps } from "../../../shared/utils/numberFormat";
 import { Icon } from "../../../shared/ui/Icon";
 import { useTooltip, type TooltipAnchor } from "../../../shared/ui/Tooltip";
 import { informationOutlineIcon } from "../../../shared/ui/icons";
@@ -17,8 +17,8 @@ export type OverviewMetricsData = {
   outputTokens: number;
   /** Estimated cost in USD over the filtered range (per-model prices applied server-side). */
   cost: number;
-  /** Length of the filtered range in seconds; output speed falls back to "--" without it. */
-  rangeSeconds: number | null;
+  /** Token-weighted average generation speed (output tokens per second) over the selected range. */
+  tokensPerSecond: number | null;
 };
 
 function formatMetricValue(value: number) {
@@ -67,9 +67,7 @@ export function OverviewMetrics({ data, refreshVersion = 0 }: { data: OverviewMe
     data.cacheReadTokens + data.cacheWriteTokens + data.inputTokens,
   );
   const successfulCallRate = calculateRate(data.successfulCalls, data.llmCalls);
-  const outputSpeed = data.rangeSeconds && data.rangeSeconds > 0
-    ? data.outputTokens / data.rangeSeconds
-    : null;
+  const outputSpeed = formatTps(data.tokensPerSecond);
   const cacheTooltip = [
     t("Current: {rate}", { rate: formatRate(cacheHitRate) }),
     t("Formula: cache read / (cache read + non-cached input)"),
@@ -104,7 +102,7 @@ export function OverviewMetrics({ data, refreshVersion = 0 }: { data: OverviewMe
     t("Total: {cost}", { cost: formatUSD(data.cost) }),
   ].join("\n");
   const speedTooltip = [
-    t("Average output tokens per second over the selected range."),
+    t("Average generation speed across completed calls with output in the selected range, excluding time to first response."),
     "",
     t("Model output: {tokens}", { tokens: formatMetricValue(data.outputTokens) }),
   ].join("\n");
@@ -139,7 +137,7 @@ export function OverviewMetrics({ data, refreshVersion = 0 }: { data: OverviewMe
       <article className={styles.metric}>
         <div className={styles.label}>{t("Output speed")}<InfoTooltip content={speedTooltip} /></div>
         <div className={styles.body}>
-          <div className={styles.value}>{outputSpeed === null ? "--" : `${formatCompactInteger(outputSpeed)}`}<span className={styles.unit}>{outputSpeed === null ? "" : ` ${t("tokens/s")}`}</span></div>
+          <div className={styles.value} title={data.tokensPerSecond != null ? `${data.tokensPerSecond.toFixed(2)} ${t("tokens/s")}` : undefined}>{outputSpeed ?? "--"}<span className={styles.unit}>{outputSpeed === null ? "" : ` ${t("tokens/s")}`}</span></div>
           <div className={styles.secondary}>{t("Output {tokens}", { tokens: formatCompactInteger(data.outputTokens) })}</div>
         </div>
       </article>

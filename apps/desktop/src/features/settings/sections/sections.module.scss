@@ -113,6 +113,13 @@
   }
 }
 
+.tunnelSection {
+  display: grid;
+  gap: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--oa-border);
+}
+
 .portFields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

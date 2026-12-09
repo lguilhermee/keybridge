@@ -84,6 +84,7 @@ pub fn request(id: u32, call: &ToolCall, context: &ExecContext) -> Result<pb::Ag
                 .and_then(Value::as_u64)
                 .map(|v| v as u32),
             encoding_hint: optional_string("encoding_hint"),
+            ..Default::default()
         }),
         "delete" => Message::DeleteArgs(pb::DeleteArgs {
             path: string_aliased(&["path", "file_path", "filePath"])?,
@@ -159,11 +160,37 @@ pub fn request(id: u32, call: &ToolCall, context: &ExecContext) -> Result<pb::Ag
             },
             cloud_base_branch: optional_string("cloud_base_branch"),
             credentials: None,
+            ..Default::default()
         }),
         "computeruse" => Message::ComputerUseArgs(pb::ComputerUseArgs {
             tool_call_id: call.call_id.clone(),
             actions: computer_use_actions(call)?,
             description: optional_string("description"),
+            bind_unmapped_characters: call
+                .arguments
+                .get("bind_unmapped_characters")
+                .and_then(Value::as_bool),
+            desktop_lease_actor_id: optional_string("desktop_lease_actor_id"),
+            screenshot_settle_ms: int("screenshot_settle_ms"),
+            full_resolution_screenshot: call
+                .arguments
+                .get("full_resolution_screenshot")
+                .and_then(Value::as_bool),
+            mark_monitor_busy: call
+                .arguments
+                .get("mark_monitor_busy")
+                .and_then(Value::as_bool),
+            capture_name_prefix: optional_string("capture_name_prefix"),
+            omit_inline_screenshot: call
+                .arguments
+                .get("omit_inline_screenshot")
+                .and_then(Value::as_bool),
+            stale_frame_check: call
+                .arguments
+                .get("stale_frame_check")
+                .and_then(Value::as_bool),
+            lossy_screenshot_quality: int("lossy_screenshot_quality"),
+            ..Default::default()
         }),
         "fetchmcpresource" => Message::ReadMcpResourceExecArgs(pb::ReadMcpResourceExecArgs {
             server: string("server")?,
@@ -224,6 +251,7 @@ pub(super) fn edit_write_request(
             return_file_content_after_write: false,
             file_bytes: Vec::new(),
             encoding_hint: None,
+            ..Default::default()
         }),
         Some(true),
     ))
@@ -282,6 +310,7 @@ fn server_message(
                 span_context: None,
                 accept_hook_additional_contexts,
                 message: Some(message),
+                ..Default::default()
             },
         )),
     }
@@ -315,7 +344,9 @@ pub fn mcp_request(
                     smart_mode_approval_only: false,
                     skip_approval: false,
                     server_identifier: String::new(),
+                    ..Default::default()
                 })),
+                ..Default::default()
             },
         )),
     })
@@ -366,6 +397,7 @@ pub(crate) fn mcp_meta_request(
             smart_mode_approval_only: false,
             skip_approval: false,
             server_identifier: server_identifier.into(),
+            ..Default::default()
         }),
         Some(true),
     ))
@@ -384,9 +416,28 @@ pub fn mcp_state_request(id: u32, call: &ToolCall) -> pb::AgentServerMessage {
         pb::exec_server_message::Message::McpStateExecArgs(pb::McpStateExecArgs {
             server_identifiers,
             kick_only: false,
+            ..Default::default()
         }),
         Some(false),
     )
+}
+
+pub fn computer_use_end_turn(id: u32, bc_id: String) -> pb::AgentServerMessage {
+    pb::AgentServerMessage {
+        ttft_breakdown: None,
+        message: Some(pb::agent_server_message::Message::ExecServerMessage(
+            pb::ExecServerMessage {
+                id,
+                exec_id: format!("computer-use-end-turn-{id}"),
+                span_context: None,
+                accept_hook_additional_contexts: Some(false),
+                message: Some(pb::exec_server_message::Message::ComputerUseEndTurnArgs(
+                    pb::ComputerUseEndTurnArgs { bc_id },
+                )),
+                ..Default::default()
+            },
+        )),
+    }
 }
 
 pub fn abort(id: u32) -> pb::AgentServerMessage {
@@ -671,6 +722,7 @@ fn computer_use_action(value: &Value) -> Result<pb::computer_use_action::Action>
             hold_duration_ms: get("hold_duration_ms")
                 .and_then(Value::as_i64)
                 .map(|v| v as i32),
+            ..Default::default()
         }),
         "wait" => Action::Wait(pb::WaitAction {
             duration_ms: int("duration_ms", int("ms", 1000)),
@@ -752,5 +804,74 @@ mod tests {
             panic!("expected ShellStreamArgs");
         };
         assert_eq!(args.command, "ls -la");
+    }
+
+    #[test]
+    fn computer_use_encodes_actions_and_optional_flags() {
+        let call = ToolCall {
+            index: 0,
+            call_id: "cu-1".into(),
+            model_call_id: "model-1".into(),
+            name: "ComputerUse".into(),
+            arguments_text: String::new(),
+            arguments: json!({
+                "description": "Click button and capture screenshot",
+                "screenshot_settle_ms": 250,
+                "full_resolution_screenshot": true,
+                "actions": [
+                    { "type": "click", "x": 120, "y": 240, "button": "left", "count": 2 },
+                    { "type": "type", "text": "hello" },
+                    { "type": "screenshot" }
+                ]
+            }),
+            argument_error: None,
+        };
+        let message = request(7, &call, &ExecContext::default()).unwrap();
+        let Some(pb::agent_server_message::Message::ExecServerMessage(exec)) = message.message
+        else {
+            panic!("expected an ExecServerMessage");
+        };
+        assert_eq!(exec.id, 7);
+        assert_eq!(exec.exec_id, "cu-1");
+        let Some(pb::exec_server_message::Message::ComputerUseArgs(args)) = exec.message else {
+            panic!("expected ComputerUseArgs");
+        };
+        assert_eq!(args.tool_call_id, "cu-1");
+        assert_eq!(
+            args.description.as_deref(),
+            Some("Click button and capture screenshot")
+        );
+        assert_eq!(args.screenshot_settle_ms, Some(250));
+        assert_eq!(args.full_resolution_screenshot, Some(true));
+        assert_eq!(args.actions.len(), 3);
+        assert!(matches!(
+            args.actions[0].action,
+            Some(pb::computer_use_action::Action::Click(ref click))
+                if click.count == 2
+                    && click.coordinate == Some(pb::Coordinate { x: 120, y: 240 })
+        ));
+        assert!(matches!(
+            args.actions[1].action,
+            Some(pb::computer_use_action::Action::Type(ref typed)) if typed.text == "hello"
+        ));
+        assert!(matches!(
+            args.actions[2].action,
+            Some(pb::computer_use_action::Action::Screenshot(_))
+        ));
+    }
+
+    #[test]
+    fn computer_use_end_turn_encodes_exec_message() {
+        let message = super::computer_use_end_turn(9, "bc-123".into());
+        let Some(pb::agent_server_message::Message::ExecServerMessage(exec)) = message.message
+        else {
+            panic!("expected an ExecServerMessage");
+        };
+        assert_eq!(exec.id, 9);
+        let Some(pb::exec_server_message::Message::ComputerUseEndTurnArgs(args)) = exec.message
+        else {
+            panic!("expected ComputerUseEndTurnArgs");
+        };
+        assert_eq!(args.bc_id, "bc-123");
     }
 }

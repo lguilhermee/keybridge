@@ -9,6 +9,8 @@ use crate::{
     Result,
 };
 
+const CLAUDE_OPUS_5_5: &str = "provider:dev.cursorbyok.providers.claude:claude/claude-opus-5-5";
+
 /// A configured model as callers of the external API address it.
 #[derive(Clone)]
 pub(crate) struct ListedModel {
@@ -35,11 +37,14 @@ impl ListedModel {
         format!("[{provider}] {name}")
     }
 
-    /// True when a provider explicitly advertises fast/priority mode for this model.
+    /// Whether to request Fast when the client does not choose a speed.
+    /// Claude Opus 5.5 requires separate usage credits for Fast, so it stays opt-in.
     /// Manually configured models set `options.fast = true` only as an opt-in picker
     /// toggle because arbitrary third-party endpoints often reject `service_tier: "priority"`.
     pub fn supports_default_fast(&self) -> bool {
-        self.options.fast && self.internal_id.starts_with("provider:")
+        self.options.fast
+            && self.internal_id.starts_with("provider:")
+            && self.public_id != CLAUDE_OPUS_5_5
     }
 }
 
@@ -320,6 +325,37 @@ mod tests {
             ..model
         };
         assert_eq!(already_tagged.labeled_display_name(), "[codex] 6.1");
+    }
+
+    #[test]
+    fn claude_opus_5_5_defaults_to_standard_and_still_offers_fast() {
+        let opus = ListedModel {
+            public_id: CLAUDE_OPUS_5_5.into(),
+            internal_id: "provider:dev.cursorbyok.providers.claude/claude/claude-opus-5-5".into(),
+            provider_name: "Claude".into(),
+            display_name: "Claude Opus 5.5".into(),
+            context_window: None,
+            max_output_tokens: None,
+            images: true,
+            options: ModelOptions {
+                efforts: vec!["low".into(), "medium".into(), "high".into()],
+                fast: true,
+                ..ModelOptions::default()
+            },
+        };
+        assert!(!opus.supports_default_fast());
+        assert_eq!(opus.options.preselected_effort(), Some("high"));
+        assert_eq!(
+            response(std::slice::from_ref(&opus))["data"][0]["fast"],
+            true
+        );
+
+        let other_fast_model = ListedModel {
+            public_id: "provider:dev.cursorbyok.providers.claude:claude/claude-fable-5-2".into(),
+            internal_id: "provider:dev.cursorbyok.providers.claude/claude/claude-fable-5-2".into(),
+            ..opus
+        };
+        assert!(other_fast_model.supports_default_fast());
     }
 
     #[test]

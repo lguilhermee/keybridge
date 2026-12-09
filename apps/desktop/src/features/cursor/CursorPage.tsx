@@ -15,6 +15,7 @@ import { TooltipTrigger } from "../../shared/ui/TooltipTrigger";
 import { claudeIcon, dragIcon, openAiIcon } from "../../shared/ui/icons";
 import { CursorCaGate, CursorCaProvider, CursorModelGate, CursorModelProvider } from "./CursorGates";
 import { LegacyModelImport } from "./LegacyModelImport";
+import { PhoneRemotePanel } from "./PhoneRemotePanel";
 import { RemoteSshHelp } from "./RemoteSshHelp";
 import styles from "./CursorSettings.module.scss";
 
@@ -86,7 +87,13 @@ export function CursorPage() {
       <button type="button" className={controls.secondary} aria-haspopup="dialog" onClick={() => setRemoteSshHelpOpen(true)}>{t("Remote SSH guide")}</button>
     </PageActions>
     {remoteSshHelpOpen && <RemoteSshHelp onClose={() => setRemoteSshHelpOpen(false)} />}
-    <PageContent title="Cursor" sections={[{ key: "cursor", estimatedHeight: Math.max(380, models.length * 52 + 180), content }]} />
+    <PageContent
+      title="Cursor"
+      sections={[
+        { key: "cursor", estimatedHeight: Math.max(380, models.length * 52 + 180), content },
+        { key: "phone-remote", estimatedHeight: 540, content: <PhoneRemotePanel /> },
+      ]}
+    />
     <ConfirmDialog
       open={confirmDisableTakeover}
       title={t("Disable Cursor takeover?")}

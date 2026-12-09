@@ -16,6 +16,81 @@ pub async fn terminate_cursor() -> Result<()> {
     terminate_platform_cursor().await
 }
 
+pub fn launch_cursor_agents_window() -> Result<()> {
+    launch_platform_cursor_agents_window()
+}
+
+#[cfg(target_os = "macos")]
+fn launch_platform_cursor_agents_window() -> Result<()> {
+    std::process::Command::new("open")
+        .args(["-a", "Cursor", "--args", "--glass"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| {
+            Error::Config(format!("failed to launch Cursor Agents Window: {error}"))
+        })?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn launch_platform_cursor_agents_window() -> Result<()> {
+    std::process::Command::new("cursor")
+        .arg("--glass")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| {
+            Error::Config(format!("failed to launch Cursor Agents Window: {error}"))
+        })?;
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn launch_platform_cursor_agents_window() -> Result<()> {
+    use std::{os::windows::process::CommandExt, path::PathBuf};
+
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    let candidates = [
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .map(|p| p.join("Programs/cursor/Cursor.exe")),
+        std::env::var_os("ProgramFiles")
+            .map(PathBuf::from)
+            .map(|p| p.join("cursor/Cursor.exe")),
+    ];
+    let executable = candidates
+        .into_iter()
+        .flatten()
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| PathBuf::from("Cursor.exe"));
+
+    std::process::Command::new(&executable)
+        .arg("--glass")
+        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| {
+            Error::Config(format!(
+                "failed to launch Cursor Agents Window ({}): {error}",
+                executable.display()
+            ))
+        })?;
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+fn launch_platform_cursor_agents_window() -> Result<()> {
+    Err(Error::Config(format!(
+        "launching Cursor Agents Window is unsupported on {}",
+        std::env::consts::OS
+    )))
+}
+
 #[cfg(target_os = "macos")]
 async fn terminate_platform_cursor() -> Result<()> {
     terminate_unix_process("Cursor").await

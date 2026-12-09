@@ -12,9 +12,11 @@ pub mod model;
 pub mod network;
 pub mod protocol;
 pub mod provider;
+pub mod remote;
 pub mod run;
 pub mod search;
 pub mod store;
+pub mod tunnel;
 
 pub use app::App;
 pub use config::Config;

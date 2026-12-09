@@ -21,8 +21,9 @@ pub(super) struct Connection<'a> {
     pub base_url: &'a str,
     pub api_key: &'a str,
     pub catalog_path: &'a str,
-    /// Slugs in the catalog; the first one is selected when Codex has none of them selected.
+    /// Slugs in the catalog and the last model Codex used through Keybridge.
     pub models: &'a [String],
+    pub last_model: Option<&'a str>,
 }
 
 /// The Codex home directory: `CODEX_HOME`, or `.codex` in the user's home.
@@ -138,6 +139,12 @@ pub(super) fn connect(document: &mut DocumentMut, connection: &Connection<'_>) -
     // A model the user picked inside Codex stays selected while it is still offered.
     let model = selected_model(document)
         .filter(|model| selects_keybridge(document) && connection.models.contains(model))
+        .or_else(|| {
+            connection
+                .last_model
+                .filter(|last| connection.models.iter().any(|model| model == last))
+                .map(str::to_owned)
+        })
         .or_else(|| connection.models.first().cloned())
         .ok_or_else(|| Error::Config("Codex needs at least one configured model".into()))?;
     set(document, MODEL, Some(&model));
@@ -198,6 +205,7 @@ mod tests {
             api_key: "secret",
             catalog_path: CATALOG,
             models,
+            last_model: None,
         }
     }
 
@@ -277,9 +285,21 @@ command = "docs-mcp"
         assert!(matches(&document, &moved));
         assert_eq!(selected_model(&document).as_deref(), Some("work/model-b"));
 
+        let last_model = selected_model(&document);
+        disconnect(&mut document, &CodexSelection::default(), CATALOG);
+        let resumed = Connection {
+            last_model: last_model.as_deref(),
+            ..moved
+        };
+        connect(&mut document, &resumed).unwrap();
+        assert_eq!(selected_model(&document).as_deref(), Some("work/model-b"));
+
         // A model that is no longer offered falls back to the first one.
         let remaining = vec!["work/model-a".to_string()];
-        let shrunk = connection(&remaining, "http://127.0.0.1:4000/byok/v1");
+        let shrunk = Connection {
+            models: &remaining,
+            ..resumed
+        };
         assert!(!matches(&document, &shrunk));
         connect(&mut document, &shrunk).unwrap();
         assert_eq!(selected_model(&document).as_deref(), Some("work/model-a"));

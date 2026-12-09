@@ -6,8 +6,8 @@ import { Icon } from "../../shared/ui/Icon";
 import { closeIcon } from "../../shared/ui/icons";
 import controls from "../../shared/ui/Controls.module.scss";
 import { TooltipTrigger } from "../../shared/ui/TooltipTrigger";
-import { formatInteger } from "../../shared/utils/numberFormat";
-import { callCost, formatCost, formatDuration } from "./CallsTable";
+import { formatInteger, formatTps } from "../../shared/utils/numberFormat";
+import { callCost, callTps, formatCost, formatDuration } from "./CallsTable";
 import styles from "./CallSidePanel.module.scss";
 
 const show = (value: string | number | null | undefined) => value == null || value === "" ? "-" : value;
@@ -40,6 +40,7 @@ export function CallSidePanel({ call, pricing, contextWindow, onClose, onOpenDet
     ["Fast", call.fast == null ? "-" : call.fast ? t("Yes") : t("No")],
     ["Created At", `${call.created_at_ms} - ${new Date(call.created_at_ms).toLocaleString()}`],
     [t("Duration"), formatDuration(call.duration_ms)],
+    ["TPS", tpsLabel(call)],
     ["TTFB", timing(call.ttfb_ms)],
     ["TTFT", timing(call.ttft_ms)],
     ["TTFR", timing(call.ttfr_ms)],
@@ -92,4 +93,11 @@ function outputLabel(call: LlmCall) {
   const output = call.output_tokens ?? (call.output_estimated ? call.estimated_output_tokens : null);
   if (output == null) return "-";
   return call.output_estimated ? `${formatInteger(output)} ${t("(est.)")}` : formatInteger(output);
+}
+
+function tpsLabel(call: LlmCall) {
+  const tps = formatTps(callTps(call));
+  if (tps == null) return "-";
+  const base = `${tps} ${t("tokens/s")}`;
+  return call.output_estimated ? `${base} ${t("(est.)")}` : base;
 }

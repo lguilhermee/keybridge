@@ -75,7 +75,23 @@ const BUILTIN_GEMINI_FAMILIES: &[BuiltinGeminiFamily] = &[
         efforts: &[],
     },
     BuiltinGeminiFamily {
+        id: "gemini-nano-banana-3",
+        efforts: &[],
+    },
+    BuiltinGeminiFamily {
+        id: "gemini-nano-banana-2.1",
+        efforts: &[],
+    },
+    BuiltinGeminiFamily {
         id: "gemini-3.1-flash-image",
+        efforts: &[],
+    },
+    BuiltinGeminiFamily {
+        id: "gemini-3.1-flash-lite-image",
+        efforts: &[],
+    },
+    BuiltinGeminiFamily {
+        id: "gemini-3-pro-image",
         efforts: &[],
     },
 ];

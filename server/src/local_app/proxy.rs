@@ -12,11 +12,14 @@ use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 use parking_lot::RwLock;
 
 use crate::{
-    api::cursor::proxy::UPSTREAM_URL_HEADER, cursor::services::tab::is_tab_path, store::TabMode,
+    api::cursor::proxy::UPSTREAM_URL_HEADER,
+    cursor::services::tab::is_tab_path,
+    remote::{is_presence_unary_path, RemoteHub, CONNECT_TARGET_PATH},
+    store::TabMode,
     Error, Result,
 };
 
-use super::ca::LoadedCa;
+use super::{account::is_local_cursor_authorization, ca::LoadedCa};
 
 #[derive(Default)]
 pub struct ProxyRuntime {
@@ -47,6 +50,7 @@ impl ProxyRuntime {
         ca: LoadedCa,
         requested_port: u16,
         tab_mode: Arc<RwLock<TabMode>>,
+        remote_hub: Option<RemoteHub>,
     ) -> Result<(String, u16)> {
         if let Some(url) = self.url() {
             return Ok((url, self.port.unwrap_or_default()));
@@ -59,7 +63,11 @@ impl ProxyRuntime {
             .with_listener(listener)
             .with_ca(authority)
             .with_rustls_connector(aws_lc_rs::default_provider())
-            .with_http_handler(CursorRelay { backend, tab_mode })
+            .with_http_handler(CursorRelay {
+                backend,
+                tab_mode,
+                remote_hub,
+            })
             .with_graceful_shutdown(async move {
                 let _ = done.await;
             })
@@ -104,9 +112,46 @@ async fn bind_proxy_listener(requested_port: u16) -> Result<TcpListener> {
 struct CursorRelay {
     backend: SocketAddr,
     tab_mode: Arc<RwLock<TabMode>>,
+    remote_hub: Option<RemoteHub>,
 }
 
 impl CursorRelay {
+    fn should_intercept_connect_target(&self, request: &Request<Body>) -> bool {
+        let uri = request.uri();
+        if uri.path() != CONNECT_TARGET_PATH {
+            return false;
+        }
+        let host = uri.host().or_else(|| {
+            request
+                .headers()
+                .get(hudsucker::hyper::header::HOST)
+                .and_then(|v| v.to_str().ok())
+                .map(|h| h.split(':').next().unwrap_or(h))
+        });
+        if !host.is_some_and(is_cursor_host) {
+            tracing::warn!(uri = %uri, "ConnectTarget request did not match a Cursor host");
+            return false;
+        }
+        let Some(ref hub) = self.remote_hub else {
+            tracing::warn!("ConnectTarget intercepted without RemoteHub configured");
+            return false;
+        };
+        let local_token = request
+            .headers()
+            .get(hudsucker::hyper::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(is_local_cursor_authorization);
+        let intercept = hub.local_relay_active() || local_token;
+        if !intercept {
+            tracing::info!(
+                local_relay_active = hub.local_relay_active(),
+                local_token,
+                "forwarding ConnectTarget to Cursor upstream"
+            );
+        }
+        intercept
+    }
+
     fn route_request(&self, mut request: Request<Body>) -> Request<Body> {
         let original = request.uri().clone();
         let locally_routed = should_route_locally(original.path(), *self.tab_mode.read());
@@ -132,6 +177,13 @@ impl HttpHandler for CursorRelay {
         _ctx: &HttpContext,
         request: Request<Body>,
     ) -> RequestOrResponse {
+        // Handle HTTP/2 BiDi ConnectTarget directly so Hudsucker never downgrades it to HTTP/1.1.
+        if self.should_intercept_connect_target(&request) {
+            if let Some(ref hub) = self.remote_hub {
+                let response = hub.handle_connect_target(request).await;
+                return RequestOrResponse::Response(response);
+            }
+        }
         self.route_request(request).into()
     }
 
@@ -161,13 +213,24 @@ pub fn is_cursor_host(host: &str) -> bool {
 }
 
 fn is_local_path(path: &str) -> bool {
+    if is_presence_unary_path(path) {
+        return true;
+    }
     matches!(
         path,
         "/agent.v1.AgentService/RunSSE"
+            | "/agent.v1.AgentService/WarmUp"
+            | "/agent.v1.AgentService/ListLocalSubscriptionTools"
+            | "/agent.v1.AgentService/NameAgent"
             | "/aiserver.v1.BidiService/BidiAppend"
             | "/aiserver.v1.AiService/AvailableDocs"
+            | "/aiserver.v1.AiService/NameAgent"
             | "/aiserver.v1.DashboardService/GetEffectiveUserPlugins"
             | "/aiserver.v1.DashboardService/GetUserPrivacyMode"
+            | "/aiserver.v1.DashboardService/GetPlanInfo"
+            | "/aiserver.v1.DashboardService/IsOnNewPricing"
+            | "/aiserver.v1.DashboardService/GetCurrentBillingCycle"
+            | "/aiserver.v1.DashboardService/GetUserOrganizations"
             | "/agent.v1.AgentService/UpdateConversationMetadata"
             | "/aiserver.v1.AiService/GetServerConfig"
             | "/aiserver.v1.ServerConfigService/GetServerConfig"
@@ -185,6 +248,7 @@ fn is_local_path(path: &str) -> bool {
             | "/aiserver.v1.DashboardService/GetUserProfile"
             | "/aiserver.v1.DashboardService/GetCurrentPeriodUsage"
             | "/aiserver.v1.DashboardService/GetUsageLimitStatusAndActiveGrants"
+            | "/aiserver.v1.InAppAdService/GetNotices"
             | "/aiserver.v1.AiService/KnowledgeBaseAdd"
             | "/aiserver.v1.AiService/KnowledgeBaseList"
             | "/aiserver.v1.AiService/KnowledgeBaseUpdate"
@@ -192,8 +256,11 @@ fn is_local_path(path: &str) -> bool {
             | "/aiserver.v1.AiService/WriteGitCommitMessage"
             | "/aiserver.v1.NetworkService/IsConnected"
             | "/aiserver.v1.AnalyticsService/BootstrapStatsig"
+            | "/aiserver.v1.AnalyticsService/LogStatsigExposures"
+            | "/aiserver.v1.AnalyticsService/GetFirstWindowStatsigDecision"
             | "/auth/full_stripe_profile"
             | "/auth/stripe_profile"
+            | "/auth/use-mc-auth-sot"
     )
 }
 
@@ -260,6 +327,7 @@ mod tests {
         let relay = CursorRelay {
             backend,
             tab_mode: Arc::new(RwLock::new(TabMode::Direct)),
+            remote_hub: None,
         };
         for path in [
             "/agent.v1.AgentService/RunSSE",

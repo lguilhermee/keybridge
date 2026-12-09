@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 use crate::{
+    remote::RemoteHub,
     store::{Store, TabMode, TabSettings},
     Error, Result,
 };
@@ -84,11 +85,16 @@ struct Inner {
     ca_initialization: Mutex<()>,
     backend_addr: RwLock<Option<SocketAddr>>,
     tab_mode: Arc<RwLock<TabMode>>,
+    remote_hub: Option<RemoteHub>,
     proxy: Mutex<ProxyRuntime>,
 }
 
 impl CursorHarness {
     pub fn new(store: Store) -> Result<Self> {
+        Self::with_remote(store, None)
+    }
+
+    pub fn with_remote(store: Store, remote_hub: Option<RemoteHub>) -> Result<Self> {
         Ok(Self {
             inner: Arc::new(Inner {
                 store,
@@ -96,6 +102,7 @@ impl CursorHarness {
                 ca_initialization: Mutex::new(()),
                 backend_addr: RwLock::new(None),
                 tab_mode: Arc::new(RwLock::new(TabMode::default())),
+                remote_hub,
                 proxy: Mutex::new(ProxyRuntime::default()),
             }),
         })
@@ -214,6 +221,7 @@ impl CursorHarness {
                 ca,
                 requested_port,
                 self.inner.tab_mode.clone(),
+                self.inner.remote_hub.clone(),
             )
             .await?;
         if let Err(error) = self.inner.store.set_proxy_port(actual_port).await {
@@ -231,6 +239,10 @@ impl CursorHarness {
         settings::clear_proxy_settings()?;
         self.inner.proxy.lock().await.stop().await;
         Ok(())
+    }
+
+    pub fn open_agents_window(&self) -> Result<()> {
+        process::launch_cursor_agents_window()
     }
 }
 

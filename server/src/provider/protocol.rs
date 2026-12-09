@@ -20,6 +20,14 @@ pub enum HostMessage<'a> {
         id: &'a str,
         error: &'a str,
     },
+    StreamChunk {
+        #[serde(rename = "streamId")]
+        stream_id: &'a str,
+        lines: &'a [String],
+        done: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<&'a str>,
+    },
 }
 
 #[derive(Debug, Deserialize)]

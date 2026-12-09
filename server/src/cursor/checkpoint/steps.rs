@@ -14,22 +14,36 @@ pub struct StepBuffer {
     steps: Vec<pb::ConversationStep>,
     read_paths: Vec<String>,
     text: String,
+    text_started_at_ms: Option<u64>,
     thinking: String,
 }
 
 impl StepBuffer {
     pub fn text_delta(&mut self, delta: &str) {
+        if self.text_started_at_ms.is_none() && !delta.is_empty() {
+            self.text_started_at_ms = Some(crate::cursor::tools::runtime::now_ms());
+        }
+        self.text.push_str(delta);
+    }
+
+    pub fn text_delta_with_started_at(&mut self, delta: &str, started_at_ms: u64) {
+        self.text_started_at_ms.get_or_insert(started_at_ms);
         self.text.push_str(delta);
     }
 
     pub fn finish_text(&mut self) {
         if self.text.is_empty() {
+            self.text_started_at_ms = None;
             return;
         }
+        let completed_at_ms = crate::cursor::tools::runtime::now_ms();
+        let started_at_ms = self.text_started_at_ms.take().unwrap_or(completed_at_ms);
         self.steps.push(pb::ConversationStep {
             message: Some(pb::conversation_step::Message::AssistantMessage(
                 pb::AssistantMessage {
                     text: std::mem::take(&mut self.text),
+                    started_at_ms: Some(started_at_ms),
+                    completed_at_ms: Some(completed_at_ms),
                 },
             )),
         });
@@ -48,6 +62,7 @@ impl StepBuffer {
                 pb::ThinkingMessage {
                     text: std::mem::take(&mut self.thinking),
                     duration_ms: duration.as_millis().min(u32::MAX as u128) as u32,
+                    ..Default::default()
                 },
             )),
         });
@@ -82,6 +97,7 @@ impl StepBuffer {
 
     pub fn discard_model_output(&mut self) {
         self.text.clear();
+        self.text_started_at_ms = None;
         self.thinking.clear();
         self.steps.retain(|step| {
             !matches!(

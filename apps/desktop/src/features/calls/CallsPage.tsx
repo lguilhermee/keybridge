@@ -12,7 +12,7 @@ import { downloadIcon, groupIcon, searchIcon } from "../../shared/ui/icons";
 import { useMessage } from "../../shared/ui/message";
 import { downloadTextFile, toCsv } from "../../shared/utils/csv";
 import { formatInteger } from "../../shared/utils/numberFormat";
-import { callCost, CallsTable, type TableRow } from "./CallsTable";
+import { callCost, callTps, CallsTable, type TableRow } from "./CallsTable";
 import { CallSidePanel } from "./CallSidePanel";
 import styles from "./CallsPage.module.scss";
 
@@ -51,7 +51,7 @@ function groupRows(calls: LlmCall[], contextWindows: Map<string, number>): Table
 /** Calls table plus the overview per-model breakdown appended as a second section. */
 function callsCsv(calls: LlmCall[], pricing: Parameters<typeof callCost>[1], breakdown: OverviewModelUsage[]) {
   const breakdownCsv = toCsv(
-    [t("Model"), t("Model ID"), t("Calls"), t("Input tokens"), t("Cache read tokens"), t("Cache write tokens"), t("Output tokens"), t("Total tokens"), t("Cost (USD)")],
+    [t("Model"), t("Model ID"), t("Calls"), t("Input tokens"), t("Cache read tokens"), t("Cache write tokens"), t("Output tokens"), t("Total tokens"), t("TPS (tokens/s)"), t("Cost (USD)")],
     breakdown.map((model) => [
       model.display_name,
       model.model_id,
@@ -61,6 +61,7 @@ function callsCsv(calls: LlmCall[], pricing: Parameters<typeof callCost>[1], bre
       model.cache_write_tokens,
       model.output_tokens,
       model.input_tokens + model.cache_read_tokens + model.cache_write_tokens + model.output_tokens,
+      model.tokens_per_second == null ? null : model.tokens_per_second.toFixed(2),
       model.cost.toFixed(6),
     ]),
   ).slice(1); // strip the second BOM; the first table already carries it
@@ -69,13 +70,14 @@ function callsCsv(calls: LlmCall[], pricing: Parameters<typeof callCost>[1], bre
       t("Time"), t("Status"), t("Call type"), t("Route"), t("Model"), "Model ID",
       t("Input tokens"), t("Cache read tokens"), t("Cache write tokens"), t("Output tokens"), t("Output estimated"),
       t("Total tokens"), t("Reasoning tokens"), t("Cost (USD)"),
-      t("Duration (ms)"), "TTFB (ms)", "TTFT (ms)", "TTFR (ms)",
+      t("Duration (ms)"), t("TPS (tokens/s)"), "TTFB (ms)", "TTFT (ms)", "TTFR (ms)",
       "HTTP", "Finish Reason", t("Messages"), t("Tools"),
       "Error Kind", "Error Message", "Call ID", "Run ID", "Conversation ID",
     ],
     calls.map((call) => {
       const output = call.output_tokens ?? (call.output_estimated ? call.estimated_output_tokens : null);
       const cost = callCost(call, pricing);
+      const tps = callTps(call);
       return [
         new Date(call.created_at_ms).toISOString(),
         call.status,
@@ -92,6 +94,7 @@ function callsCsv(calls: LlmCall[], pricing: Parameters<typeof callCost>[1], bre
         call.reasoning_tokens,
         cost == null ? null : cost.toFixed(6),
         call.duration_ms,
+        tps == null ? null : tps.toFixed(2),
         call.ttfb_ms,
         call.ttft_ms,
         call.ttfr_ms,

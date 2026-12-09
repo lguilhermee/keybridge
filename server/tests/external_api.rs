@@ -1593,3 +1593,77 @@ async fn chat_completions_supports_antigravity_gateway_features() {
     assert!(all[3].model.reasoning.enabled);
     assert_eq!(all[3].model.reasoning.effort.as_deref(), Some("xhigh"));
 }
+
+#[tokio::test]
+async fn tunnel_router_exposes_authenticated_v1_and_never_mounts_management_api() {
+    let (_dir, store) = fixtures::temp_store().await;
+    store.create_model(&model_input()).await.unwrap();
+    store
+        .set_external_api_settings(ExternalApiSettings {
+            enabled: true,
+            api_key: "tunnel-secret".into(),
+        })
+        .await
+        .unwrap();
+    let runtime = ProviderRuntime::managed().unwrap();
+    let providers =
+        ProviderRegistry::managed(store.clone(), runtime, "0.1.0".into(), headroom(&store))
+            .unwrap();
+    let protocol = Arc::new(fake_protocol::FakeProtocol::default());
+    let router = byok::tunnel_router(store, providers, protocol, None);
+
+    // Health check is public and reports ok.
+    let health = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/health")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(health.status(), StatusCode::OK);
+
+    // Management plane MUST NOT be mounted on the tunnel listener.
+    let mgmt = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/__byok-api__/api/models")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mgmt.status(), StatusCode::NOT_FOUND);
+
+    // /v1/models requires the API key.
+    let unauth = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/v1/models")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    // /v1/models succeeds with Bearer token.
+    let authed = router
+        .oneshot(
+            Request::builder()
+                .uri("/v1/models")
+                .header(header::AUTHORIZATION, "Bearer tunnel-secret")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(authed.status(), StatusCode::OK);
+    let body = to_bytes(authed.into_body(), usize::MAX).await.unwrap();
+    let parsed: Value = serde_json::from_slice(&body).unwrap();
+    assert!(parsed["data"].is_array());
+}

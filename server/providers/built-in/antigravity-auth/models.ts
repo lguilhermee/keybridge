@@ -99,6 +99,23 @@ type GroupMetadata = {
   defaultEffort?: Tier;
 };
 
+const GEMINI_FAST_TIER_FAMILIES = new Set([
+  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
+  "gemini-3.7-flash",
+  "gemini-3.6-flash",
+]);
+
+function fallbackDefaultEffort(family: string, orderedLevels: readonly Tier[]): Tier | undefined {
+  if (GEMINI_FAST_TIER_FAMILIES.has(family) && orderedLevels.includes("low")) {
+    return "low";
+  }
+  if (family.startsWith("gemini-") && orderedLevels.includes("medium")) {
+    return "medium";
+  }
+  return undefined;
+}
+
 /** Collapses tier siblings into one model; a standalone `<base>` model is replaced by its tiers. */
 export function groupTiers(
   models: ModelDefinition[],
@@ -142,7 +159,7 @@ export function groupTiers(
       first.displayName.replace(/\s*\((?:low|medium|high|xhigh|extra high|max)\)\s*$/i, "");
     const defaultEffort = meta?.defaultEffort && orderedLevels.includes(meta.defaultEffort)
       ? meta.defaultEffort
-      : undefined;
+      : fallbackDefaultEffort(family, orderedLevels);
     grouped.push({
       ...first,
       id: family,
@@ -562,8 +579,35 @@ const STATIC_ANTIGRAVITY_CATALOG: ModelDefinition[] = [
     maxOutputTokens: 32768,
   },
   {
+    id: "gemini-nano-banana-3",
+    displayName: "Nano Banana 3",
+    description:
+      "Latest Gemini image generation and editing model with native alpha transparency, layer decomposition, and up to 8K resolution",
+    capabilities: { images: true },
+    maxOutputTokens: 65536,
+  },
+  {
+    id: "gemini-nano-banana-2.1",
+    displayName: "Nano Banana 2.1",
+    description: "High-efficiency Gemini image generation and conversational editing",
+    capabilities: { images: true },
+    maxOutputTokens: 65536,
+  },
+  {
     id: "gemini-3.1-flash-image",
-    displayName: "Gemini 3.1 Flash Image",
+    displayName: "Gemini 3.1 Flash Image (Nano Banana 2)",
+    capabilities: { images: true },
+    maxOutputTokens: 65536,
+  },
+  {
+    id: "gemini-3.1-flash-lite-image",
+    displayName: "Gemini 3.1 Flash Lite Image (Nano Banana 2 Lite)",
+    capabilities: { images: true },
+    maxOutputTokens: 65536,
+  },
+  {
+    id: "gemini-3-pro-image",
+    displayName: "Gemini 3 Pro Image (Nano Banana Pro)",
     capabilities: { images: true },
     maxOutputTokens: 65536,
   },

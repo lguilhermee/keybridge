@@ -37,6 +37,26 @@ struct DesktopRuntime {
     server: Mutex<Option<JoinHandle<Result<()>>>>,
     exiting: AtomicBool,
     server_addr: std::net::SocketAddr,
+    store: cursor_server::store::Store,
+}
+
+#[tauri::command]
+async fn minimize_window(app: AppHandle) -> tauri::Result<()> {
+    let minimize_to_tray = app
+        .state::<DesktopRuntime>()
+        .store
+        .desktop_settings()
+        .await
+        .map(|settings| settings.minimize_to_tray)
+        .unwrap_or(true);
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        if minimize_to_tray {
+            window.hide()?;
+        } else {
+            window.minimize()?;
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -139,7 +159,38 @@ fn create_main_window(
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true);
 
-    builder.build()
+    let window = builder.build()?;
+    let app_for_events = app.clone();
+    let window_for_events = window.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Resized(_) = event {
+            if window_for_events.is_minimized().unwrap_or(false) {
+                let app_handle = app_for_events.clone();
+                let win = window_for_events.clone();
+                tauri::async_runtime::spawn(async move {
+                    let minimize_to_tray = app_handle
+                        .state::<DesktopRuntime>()
+                        .store
+                        .desktop_settings()
+                        .await
+                        .map(|settings| settings.minimize_to_tray)
+                        .unwrap_or(true);
+                    if minimize_to_tray {
+                        let _ = win.hide();
+                    }
+                });
+            }
+        }
+    });
+    Ok(window)
+}
+
+/// Hides the main window to the system tray without terminating the background server.
+pub(crate) fn hide_main_window_to_tray(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        window.hide()?;
+    }
+    Ok(())
 }
 
 /// Opens the main window on demand: the webview is created only when the UI is needed and destroyed on close to free memory.
@@ -195,6 +246,7 @@ pub fn run() -> ExitCode {
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             open_terminal_with_command,
+            minimize_window,
             crate::update::check_portable_update,
             crate::update::install_portable_update,
         ])
@@ -235,9 +287,9 @@ pub fn run() -> ExitCode {
             let listener = tauri::async_runtime::block_on(server.bind())?;
             let address = listener.local_addr()?;
             tauri::async_runtime::block_on(server.harness().cleanup_stale_settings())?;
-            let desktop_settings =
-                tauri::async_runtime::block_on(server.store().desktop_settings())
-                    .unwrap_or_default();
+            let desktop_store = server.store();
+            let desktop_settings = tauri::async_runtime::block_on(desktop_store.desktop_settings())
+                .unwrap_or_default();
             #[cfg(target_os = "macos")]
             app.handle()
                 .set_dock_visibility(desktop_settings.show_dock_icon)?;
@@ -257,6 +309,7 @@ pub fn run() -> ExitCode {
                 server: Mutex::new(Some(task)),
                 exiting: AtomicBool::new(false),
                 server_addr: address,
+                store: desktop_store,
             });
             if desktop_settings.silent_start && started_by_autostart {
                 tracing::info!("silent autostart enabled; starting without the main window");

@@ -18,8 +18,9 @@ import {
   refreshAccount,
 } from "./resources.ts";
 
-export const DEFAULT_ANTIGRAVITY_IMAGE_MODEL = "gemini-nano-banana-2.1";
+export const DEFAULT_ANTIGRAVITY_IMAGE_MODEL = "gemini-nano-banana-3";
 const FALLBACK_ANTIGRAVITY_IMAGE_MODELS = [
+  "gemini-nano-banana-2.1",
   "gemini-3.1-flash-image",
   "gemini-3-pro-image",
 ];
@@ -59,12 +60,17 @@ export function resolveAntigravityImageModel(requested: string | null): string {
   const lower = raw.toLowerCase();
   if (
     lower === "nano-banana" ||
-    lower === "nano-banana-2.1" ||
+    lower === "nano-banana-3" ||
+    lower === "nano-banana-3.0" ||
     lower === "google-banana" ||
     lower === "banana"
   ) {
     return DEFAULT_ANTIGRAVITY_IMAGE_MODEL;
   }
+  if (lower === "nano-banana-2.1") return "gemini-nano-banana-2.1";
+  if (lower === "nano-banana-2") return "gemini-3.1-flash-image";
+  if (lower === "nano-banana-2-lite") return "gemini-3.1-flash-lite-image";
+  if (lower === "nano-banana-pro") return "gemini-3-pro-image";
   return raw;
 }
 
@@ -228,14 +234,8 @@ export async function generateAntigravityImage(
     return { status: "request-error", message: "image generation prompt cannot be empty" };
   }
 
-  const requestedExplicit = Boolean(
-    input.request.model?.trim() &&
-      !["auto", "default", "nano-banana", "nano-banana-2.1", "google-banana", "banana"].includes(
-        input.request.model.trim().toLowerCase(),
-      ),
-  );
   const initialModel = resolveAntigravityImageModel(input.request.model);
-  const modelsToTry = !requestedExplicit && initialModel === DEFAULT_ANTIGRAVITY_IMAGE_MODEL
+  const modelsToTry = initialModel === DEFAULT_ANTIGRAVITY_IMAGE_MODEL
     ? [DEFAULT_ANTIGRAVITY_IMAGE_MODEL, ...FALLBACK_ANTIGRAVITY_IMAGE_MODELS]
     : [initialModel];
 

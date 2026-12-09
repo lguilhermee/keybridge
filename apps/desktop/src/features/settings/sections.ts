@@ -102,6 +102,14 @@ export function settingsSearchEntries(): SettingsSearchEntry[] {
     },
     // Cursor
     {
+      id: "phone-remote",
+      section: "cursor",
+      group: "phone-remote",
+      label: t("Phone Remote Control"),
+      description: t("Control Cursor agents from your phone on LAN or Tailscale. Starts an opt-in remote listener and activates Cursor's Remote Control features."),
+      keywords: "phone mobile qr pairing remote control tailscale lan",
+    },
+    {
       id: "tab",
       section: "cursor",
       group: "tab",

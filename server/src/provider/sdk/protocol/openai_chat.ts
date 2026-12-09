@@ -122,13 +122,14 @@ function mergeFragment(target: string, fragment: string): string {
   return target + fragment;
 }
 
-function updateTool(
+function emitToolUpdate(
   index: number,
   callId: string | null,
   name: string | null,
   argumentsDelta: string | null,
   tools: Map<number, ToolState>,
-): ModelEvent[] {
+  output: ChannelOutput,
+): void {
   let tool = tools.get(index);
   if (!tool) {
     tool = { callId: "", name: "", arguments: "", emitted: 0, started: false };
@@ -138,20 +139,18 @@ function updateTool(
   if (name !== null) tool.name = mergeFragment(tool.name, name);
   if (argumentsDelta !== null) tool.arguments += argumentsDelta;
 
-  const events: ModelEvent[] = [];
   if (!tool.started && tool.callId && tool.name) {
     tool.started = true;
-    events.push({ type: "tool-call-start", index, callId: tool.callId, name: tool.name });
+    output.emit({ type: "tool-call-start", index, callId: tool.callId, name: tool.name });
   }
   if (tool.started && tool.emitted < tool.arguments.length) {
-    events.push({
+    output.emit({
       type: "tool-call-arguments-delta",
       index,
       delta: tool.arguments.slice(tool.emitted),
     });
     tool.emitted = tool.arguments.length;
   }
-  return events;
 }
 
 function eventError(value: Record<string, unknown>): string | null {
@@ -220,7 +219,7 @@ export async function streamOpenAiChat(
 
   let textOpen = false;
   let thinkingOpen = false;
-  let reasoning = "";
+  const reasoningChunks: string[] = [];
   const tools = new Map<number, ToolState>();
   let finalUsage: ModelEvent | null = null;
   let finish: Finish | null = null;
@@ -254,7 +253,7 @@ export async function streamOpenAiChat(
         thinkingOpen = true;
         output.emit({ type: "thinking-start" });
       }
-      reasoning += reasoningDelta;
+      reasoningChunks.push(reasoningDelta);
       output.emit({ type: "thinking-delta", text: reasoningDelta });
     }
     const content = text(delta.content);
@@ -275,17 +274,14 @@ export async function streamOpenAiChat(
         if (!toolDelta) continue;
         const index = count(toolDelta.index) ?? position;
         const fn = record(toolDelta.function) ?? {};
-        for (
-          const event of updateTool(
-            index,
-            text(toolDelta.id),
-            text(fn.name),
-            text(fn.arguments),
-            tools,
-          )
-        ) {
-          output.emit(event);
-        }
+        emitToolUpdate(
+          index,
+          text(toolDelta.id),
+          text(fn.name),
+          text(fn.arguments),
+          tools,
+          output,
+        );
       }
     }
     const finishReason = text(choice.finish_reason);
@@ -308,11 +304,11 @@ export async function streamOpenAiChat(
     output.emit({ type: "tool-call-end", index });
   }
   if (finalUsage !== null) output.emit(finalUsage);
-  if (reasoning) {
+  if (reasoningChunks.length > 0) {
     output.emit({
       type: "replay-state",
       protocolKind: REPLAY_KIND,
-      value: { reasoning_content: reasoning },
+      value: { reasoning_content: reasoningChunks.join("") },
     });
   }
   const reason = finish ??

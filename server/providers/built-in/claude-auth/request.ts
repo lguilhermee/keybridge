@@ -30,6 +30,7 @@ const BETA_FLAGS = [
   "claude-code-20250219",
   "oauth-2025-04-20",
   "interleaved-thinking-2025-05-14",
+  "fine-grained-tool-streaming-2025-05-14",
   "context-management-2025-06-27",
   "prompt-caching-scope-2026-01-05",
   "structured-outputs-2025-12-15",
@@ -54,11 +55,23 @@ function supportsEffort(model: string): boolean {
 
 type Block = Record<string, unknown>;
 
+const TEXT_ENCODER = new TextEncoder();
+const SHA256_CACHE = new Map<string, string>();
+const MAX_SHA256_CACHE = 512;
+
 async function sha256Hex(input: string): Promise<string> {
+  const cached = SHA256_CACHE.get(input);
+  if (cached !== undefined) return cached;
   const digest = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input)),
+    await crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(input)),
   );
-  return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const hex = [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  if (SHA256_CACHE.size >= MAX_SHA256_CACHE) {
+    const oldest = SHA256_CACHE.keys().next().value;
+    if (oldest !== undefined) SHA256_CACHE.delete(oldest);
+  }
+  SHA256_CACHE.set(input, hex);
+  return hex;
 }
 
 function deriveUuid(hash: string): string {
@@ -113,8 +126,14 @@ function pushMessage(output: Block[], role: string, content: Block[]): void {
   output.push({ role, content });
 }
 
+/**
+ * Places ephemeral cache breakpoints on the last two cacheable user/tool messages
+ * (staying within Anthropic's 4-breakpoint limit alongside system + tools) so large
+ * parallel tool rounds still hit the prefix cache from the previous turn.
+ */
 function markCacheBreakpoint(messages: Block[]): void {
-  for (let index = messages.length - 1; index >= 0; index--) {
+  let placed = 0;
+  for (let index = messages.length - 1; index >= 0 && placed < 2; index--) {
     const message = messages[index];
     if (message.role !== "user" || !Array.isArray(message.content)) continue;
     const content = message.content as Block[];
@@ -125,7 +144,8 @@ function markCacheBreakpoint(messages: Block[]): void {
           ...content[blockIndex],
           cache_control: { type: "ephemeral", ttl: "5m" },
         };
-        return;
+        placed++;
+        break;
       }
     }
   }
@@ -177,6 +197,9 @@ function messagesFromRequest(request: LlmRequest): Block[] {
   return output;
 }
 
+const ANTHROPIC_SCHEMA_CACHE = new Map<string, JsonValue>();
+const MAX_ANTHROPIC_SCHEMA_CACHE = 256;
+
 // Anthropic rejects a tool schema with oneOf/anyOf/allOf at the top level, so
 // the branches are folded into one object schema: their properties are merged,
 // and only allOf branches contribute required fields.
@@ -187,6 +210,16 @@ export function anthropicInputSchema(schema: JsonValue): JsonValue {
   const { oneOf, anyOf, allOf, ...base } = schema as Record<string, JsonValue>;
   if (oneOf === undefined && anyOf === undefined && allOf === undefined) {
     return schema;
+  }
+  let cacheKey: string | null = null;
+  try {
+    cacheKey = JSON.stringify(schema);
+  } catch {
+    cacheKey = null;
+  }
+  if (cacheKey !== null) {
+    const hit = ANTHROPIC_SCHEMA_CACHE.get(cacheKey);
+    if (hit !== undefined) return hit;
   }
   const properties: Record<string, JsonValue> = {};
   const required = new Set<string>();
@@ -211,12 +244,20 @@ export function anthropicInputSchema(schema: JsonValue): JsonValue {
   for (const [branches, enforce] of [[allOf, true], [anyOf, false], [oneOf, false]] as const) {
     if (Array.isArray(branches)) for (const branch of branches) merge(branch, enforce);
   }
-  return {
+  const folded: JsonValue = {
     ...base,
     type: "object",
     properties,
     ...(required.size ? { required: [...required] } : {}),
   };
+  if (cacheKey !== null) {
+    if (ANTHROPIC_SCHEMA_CACHE.size >= MAX_ANTHROPIC_SCHEMA_CACHE) {
+      const oldest = ANTHROPIC_SCHEMA_CACHE.keys().next().value;
+      if (oldest !== undefined) ANTHROPIC_SCHEMA_CACHE.delete(oldest);
+    }
+    ANTHROPIC_SCHEMA_CACHE.set(cacheKey, folded);
+  }
+  return folded;
 }
 
 function toolsFromRequest(request: LlmRequest): {

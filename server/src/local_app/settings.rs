@@ -6,12 +6,14 @@ use serde_json::Value;
 use crate::{Error, Result};
 
 const NO_PROXY_KEY: &str = "http.noProxy";
-const KEYS: [&str; 5] = [
+const DISABLE_HTTP1_SSE_KEY: &str = "cursor.general.disableHttp1SSE";
+const KEYS: [&str; 6] = [
     "http.proxy",
     "http.proxyKerberosServicePrincipal",
     "http.proxySupport",
     "cursor.general.disableHttp2",
     "http.experimental.systemCertificatesV2",
+    DISABLE_HTTP1_SSE_KEY,
 ];
 
 fn path() -> Result<PathBuf> {
@@ -72,6 +74,8 @@ fn apply_proxy_settings(settings: &mut BTreeMap<String, Value>, proxy_url: &str)
     settings.insert(KEYS[2].into(), Value::String("on".into()));
     settings.insert(KEYS[3].into(), Value::Bool(true));
     settings.insert(KEYS[4].into(), Value::Bool(true));
+    // Cursor 3.33.34 falls back from AgentService/RunSSE to RunPoll if HTTP/1 SSE is disabled.
+    settings.insert(KEYS[5].into(), Value::Bool(false));
 }
 
 pub fn clear_proxy_settings() -> Result<()> {
@@ -100,6 +104,7 @@ fn proxy_settings_match(settings: &BTreeMap<String, Value>, proxy_url: &str) -> 
         && settings.get(KEYS[2]) == Some(&Value::String("on".into()))
         && settings.get(KEYS[3]) == Some(&Value::Bool(true))
         && settings.get(KEYS[4]) == Some(&Value::Bool(true))
+        && settings.get(KEYS[5]) != Some(&Value::Bool(true))
 }
 
 pub fn clear_stale_managed_settings() -> Result<()> {
@@ -150,11 +155,21 @@ mod tests {
     fn local_status_requires_every_proxy_setting_and_current_port() {
         let mut settings = BTreeMap::new();
         apply_proxy_settings(&mut settings, "http://127.0.0.1:43123");
-        for key in KEYS {
+        for key in &KEYS[..5] {
             let mut incomplete = settings.clone();
-            incomplete.remove(key);
+            incomplete.remove(*key);
             assert!(!proxy_settings_match(&incomplete, "http://127.0.0.1:43123"));
         }
+        let mut sse_disabled = settings.clone();
+        sse_disabled.insert(DISABLE_HTTP1_SSE_KEY.into(), Value::Bool(true));
+        assert!(!proxy_settings_match(
+            &sse_disabled,
+            "http://127.0.0.1:43123"
+        ));
+        assert_eq!(
+            settings.get(DISABLE_HTTP1_SSE_KEY),
+            Some(&Value::Bool(false))
+        );
         assert!(!proxy_settings_match(&settings, "http://127.0.0.1:43124"));
         apply_proxy_settings(&mut settings, "http://127.0.0.1:43124");
         assert!(proxy_settings_match(&settings, "http://127.0.0.1:43124"));

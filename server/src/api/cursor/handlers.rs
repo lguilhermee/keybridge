@@ -20,11 +20,12 @@ use crate::{
             proto::{agent::v1 as agent, aiserver::v1 as ai},
         },
         services::{
-            account, analytics, commit_message, compatibility, knowledge, model_catalog,
-            server_config, tab,
+            account, analytics, commit_message, compatibility, grok_build, knowledge,
+            model_catalog, server_config, tab,
         },
         transport::{TransportParent, TransportRegistry},
     },
+    remote::{self, RemoteHub},
     Result,
 };
 
@@ -32,19 +33,40 @@ pub fn router(
     registry: TransportRegistry,
     clients: crate::network::NetworkClients,
 ) -> Result<Router> {
+    let remote_hub = RemoteHub::new(registry.store().clone(), registry.providers().cloned());
+    router_with_remote(registry, clients, remote_hub)
+}
+
+pub fn router_with_remote(
+    registry: TransportRegistry,
+    clients: crate::network::NetworkClients,
+    remote_hub: RemoteHub,
+) -> Result<Router> {
     let proxy = CursorProxy::cursor(clients);
     let knowledge = knowledge::KnowledgeService::managed()?;
-    Ok(router_with_proxy(registry, proxy, knowledge))
+    Ok(router_with_proxy(registry, proxy, knowledge, remote_hub))
 }
 
 fn router_with_proxy(
     registry: TransportRegistry,
     proxy: CursorProxy,
     knowledge_service: knowledge::KnowledgeService,
+    remote_hub: RemoteHub,
 ) -> Router {
     Router::new()
         .route("/__byok-api__/healthz", get(health))
         .route("/agent.v1.AgentService/RunSSE", post(run_sse_handler))
+        .route(grok_build::WARM_UP_PATH, post(grok_build::warm_up))
+        .route(
+            grok_build::LIST_LOCAL_SUBSCRIPTION_TOOLS_PATH,
+            post(grok_build::list_local_subscription_tools),
+        )
+        .route(
+            grok_build::AGENT_NAME_AGENT_PATH,
+            post(grok_build::name_agent),
+        )
+        .route(grok_build::AI_NAME_AGENT_PATH, post(grok_build::name_agent))
+        .route(grok_build::GET_NOTICES_PATH, post(grok_build::get_notices))
         .route("/aiserver.v1.BidiService/BidiAppend", post(bidi_handler))
         .route(
             "/aiserver.v1.AiService/AvailableDocs",
@@ -136,6 +158,22 @@ fn router_with_proxy(
             post(account::usage_limit_status),
         )
         .route(
+            "/aiserver.v1.DashboardService/GetPlanInfo",
+            post(account::get_plan_info),
+        )
+        .route(
+            "/aiserver.v1.DashboardService/IsOnNewPricing",
+            post(account::is_on_new_pricing),
+        )
+        .route(
+            "/aiserver.v1.DashboardService/GetCurrentBillingCycle",
+            post(account::get_current_billing_cycle),
+        )
+        .route(
+            "/aiserver.v1.DashboardService/GetUserOrganizations",
+            post(account::get_user_organizations),
+        )
+        .route(
             "/aiserver.v1.AiService/KnowledgeBaseAdd",
             post(knowledge::add),
         )
@@ -153,22 +191,42 @@ fn router_with_proxy(
         )
         .route(
             analytics::BOOTSTRAP_STATSIG_PATH,
-            post(analytics::bootstrap_statsig),
+            post(bootstrap_statsig_handler),
+        )
+        .route(
+            analytics::LOG_STATSIG_EXPOSURES_PATH,
+            post(analytics::log_statsig_exposures),
+        )
+        .route(
+            analytics::FIRST_WINDOW_STATSIG_DECISION_PATH,
+            post(analytics::get_first_window_statsig_decision),
         )
         .route("/auth/full_stripe_profile", get(account::stripe_profile))
         .route("/auth/stripe_profile", get(account::stripe_profile))
+        .route("/auth/use-mc-auth-sot", get(account::use_mc_auth_sot))
         .merge(tab::router())
+        .merge(remote::presence::router())
         .route_layer(DefaultBodyLimit::disable())
         .route_layer(RequestDecompressionLayer::new())
         .fallback(proxy::forward)
         .method_not_allowed_fallback(proxy::forward)
         .layer(Extension(proxy))
         .layer(Extension(knowledge_service))
+        .layer(Extension(remote_hub))
         .with_state(registry)
 }
 
 async fn health() -> StatusCode {
     StatusCode::NO_CONTENT
+}
+
+async fn bootstrap_statsig_handler(
+    Extension(upstream): Extension<CursorProxy>,
+    Extension(remote_hub): Extension<RemoteHub>,
+    request: Request<Body>,
+) -> Result<Response<Body>> {
+    let remote_enabled = remote_hub.remote_control_gate_enabled();
+    analytics::bootstrap_statsig_with_remote(upstream, request, remote_enabled).await
 }
 
 /// `NetworkService/IsConnected` probe. Cursor's always-local extension checks

@@ -144,13 +144,14 @@ type ToolArguments =
   | { kind: "delta"; delta: string }
   | { kind: "snapshot"; snapshot: string };
 
-function updateTool(
+function emitToolUpdate(
   index: number,
   item: Record<string, unknown> | null,
   args: ToolArguments,
   done: boolean,
   tools: Map<number, ToolState>,
-): ModelEvent[] {
+  output: ChannelOutput,
+): void {
   let tool = tools.get(index);
   if (!tool) {
     tool = { callId: null, name: null, arguments: "", emitted: 0, started: false, ended: false };
@@ -167,13 +168,12 @@ function updateTool(
     tool.arguments += args.snapshot.slice(tool.arguments.length);
   }
 
-  const events: ModelEvent[] = [];
   if (!tool.started && tool.callId !== null && tool.name !== null) {
     tool.started = true;
-    events.push({ type: "tool-call-start", index, callId: tool.callId, name: tool.name });
+    output.emit({ type: "tool-call-start", index, callId: tool.callId, name: tool.name });
   }
   if (tool.started && tool.emitted < tool.arguments.length) {
-    events.push({ type: "tool-call-arguments-delta", index, delta: tool.arguments.slice(tool.emitted) });
+    output.emit({ type: "tool-call-arguments-delta", index, delta: tool.arguments.slice(tool.emitted) });
     tool.emitted = tool.arguments.length;
   }
   if (done && !tool.ended) {
@@ -181,9 +181,8 @@ function updateTool(
       throw new Error("OpenAI Responses function call is missing call_id or name");
     }
     tool.ended = true;
-    events.push({ type: "tool-call-end", index });
+    output.emit({ type: "tool-call-end", index });
   }
-  return events;
 }
 
 function itemText(item: Record<string, unknown>): string | null {
@@ -375,9 +374,7 @@ export async function streamOpenAiResponses(
         const item = record(value.item);
         if (item?.type !== "function_call") break;
         sawTool = true;
-        for (const event of updateTool(requiredIndex(value), item, { kind: "none" }, false, tools)) {
-          output.emit(event);
-        }
+        emitToolUpdate(requiredIndex(value), item, { kind: "none" }, false, tools, output);
         break;
       }
       case "response.output_item.done": {
@@ -396,9 +393,7 @@ export async function streamOpenAiResponses(
           sawTool = true;
           const snapshot = text(item.arguments);
           const args: ToolArguments = snapshot === null ? { kind: "none" } : { kind: "snapshot", snapshot };
-          for (const event of updateTool(requiredIndex(value), item, args, true, tools)) {
-            output.emit(event);
-          }
+          emitToolUpdate(requiredIndex(value), item, args, true, tools, output);
         }
         break;
       }
@@ -406,9 +401,7 @@ export async function streamOpenAiResponses(
         const delta = text(value.delta);
         if (delta === null) break;
         sawTool = true;
-        for (const event of updateTool(requiredIndex(value), null, { kind: "delta", delta }, false, tools)) {
-          output.emit(event);
-        }
+        emitToolUpdate(requiredIndex(value), null, { kind: "delta", delta }, false, tools, output);
         break;
       }
       case "response.function_call_arguments.done": {
@@ -416,9 +409,7 @@ export async function streamOpenAiResponses(
         // An empty snapshot is not the end; wait for output_item.done to close.
         const args: ToolArguments = snapshot === null || snapshot === "" ? { kind: "none" } : { kind: "snapshot", snapshot };
         const done = snapshot !== null && snapshot !== "";
-        for (const event of updateTool(requiredIndex(value), null, args, done, tools)) {
-          output.emit(event);
-        }
+        emitToolUpdate(requiredIndex(value), null, args, done, tools, output);
         break;
       }
       case "response.completed": {

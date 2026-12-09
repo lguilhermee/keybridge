@@ -12,11 +12,35 @@ const controllers = new Map<string, AbortController>();
 let hostSequence = 0;
 // Events and the final result share one serial write queue to preserve order.
 let writeQueue = Promise.resolve();
+let pendingLines: string[] = [];
+let pendingBatchPromise: Promise<void> | null = null;
+let resolvePendingBatch: (() => void) | null = null;
+
+function flushWrites() {
+  const lines = pendingLines;
+  const resolveBatch = resolvePendingBatch;
+  pendingLines = [];
+  pendingBatchPromise = null;
+  resolvePendingBatch = null;
+  if (lines.length === 0) {
+    resolveBatch?.();
+    return;
+  }
+  const payload = lines.join("");
+  const operation = writeQueue.then(() => writer.write(encoder.encode(payload)));
+  writeQueue = operation.catch(() => undefined);
+  void operation.finally(() => resolveBatch?.());
+}
 
 function send(value: unknown): Promise<void> {
-  const operation = writeQueue.then(() => writer.write(encoder.encode(JSON.stringify(value) + "\n")));
-  writeQueue = operation.catch(() => undefined);
-  return operation;
+  pendingLines.push(JSON.stringify(value) + "\n");
+  if (!pendingBatchPromise) {
+    pendingBatchPromise = new Promise<void>((resolve) => {
+      resolvePendingBatch = resolve;
+    });
+    queueMicrotask(flushWrites);
+  }
+  return pendingBatchPromise;
 }
 
 function hostCall(requestId: string, method: string, params: unknown): Promise<unknown> {
@@ -27,18 +51,60 @@ function hostCall(requestId: string, method: string, params: unknown): Promise<u
   });
 }
 
+type StreamQueue = {
+  chunks: string[][];
+  head: number;
+  done: boolean;
+  error: string | null;
+  notify: (() => void) | null;
+};
+
+const activeStreams = new Map<string, StreamQueue>();
+
+function getOrCreateStream(streamId: string): StreamQueue {
+  let queue = activeStreams.get(streamId);
+  if (!queue) {
+    queue = { chunks: [], head: 0, done: false, error: null, notify: null };
+    activeStreams.set(streamId, queue);
+  }
+  return queue;
+}
+
+function decodeBase64(encoded: string): Uint8Array {
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
 async function* streamLines(requestId: string, streamId: string): AsyncGenerator<string> {
+  const queue = getOrCreateStream(streamId);
   try {
     for (;;) {
-      const chunk = await hostCall(requestId, "network.stream.read", { streamId }) as {
-        lines: string[];
-        done: boolean;
-      };
-      for (const line of chunk.lines) yield line;
-      if (chunk.done) return;
+      while (queue.head < queue.chunks.length) {
+        const batch = queue.chunks[queue.head++];
+        for (const line of batch) yield line;
+      }
+      if (queue.head > 0) {
+        queue.chunks.length = 0;
+        queue.head = 0;
+      }
+      if (queue.error !== null) {
+        throw new Error(queue.error);
+      }
+      if (queue.done) return;
+      await new Promise<void>((resolve) => {
+        queue.notify = resolve;
+      });
     }
   } finally {
-    void hostCall(requestId, "network.stream.close", { streamId }).catch(() => undefined);
+    const finished = queue.done;
+    activeStreams.delete(streamId);
+    if (!finished) {
+      void hostCall(requestId, "network.stream.close", { streamId }).catch(() => undefined);
+    }
   }
 }
 
@@ -66,7 +132,7 @@ function contextFor(requestId: string, signal: AbortSignal): ProviderContext {
         };
         async function* chunks(): AsyncGenerator<Uint8Array> {
           for await (const encoded of streamLines(requestId, opened.streamId)) {
-            yield Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+            yield decodeBase64(encoded);
           }
         }
         return { status: opened.status, headers: opened.headers, chunks: chunks() };
@@ -213,11 +279,12 @@ async function dispatch(message: { id: string; method: string; params?: JsonValu
 let buffered = "";
 for await (const chunk of Deno.stdin.readable.pipeThrough(new TextDecoderStream())) {
   buffered += chunk;
+  let start = 0;
   for (;;) {
-    const newline = buffered.indexOf("\n");
+    const newline = buffered.indexOf("\n", start);
     if (newline < 0) break;
-    const line = buffered.slice(0, newline);
-    buffered = buffered.slice(newline + 1);
+    const line = buffered.slice(start, newline);
+    start = newline + 1;
     if (!line.trim()) continue;
     const message = JSON.parse(line);
     if (message.type === "request") {
@@ -229,11 +296,30 @@ for await (const chunk of Deno.stdin.readable.pipeThrough(new TextDecoderStream(
       if (!pending) continue;
       pendingHost.delete(message.id);
       pending.resolve(message.result);
+    } else if (message.type === "stream_chunk") {
+      const queue = getOrCreateStream(message.streamId);
+      if (Array.isArray(message.lines) && message.lines.length > 0) {
+        queue.chunks.push(message.lines);
+      }
+      if (typeof message.error === "string") {
+        queue.error = message.error;
+      }
+      if (message.done) {
+        queue.done = true;
+      }
+      const wake = queue.notify;
+      if (wake) {
+        queue.notify = null;
+        wake();
+      }
     } else if (message.type === "host_error") {
       const pending = pendingHost.get(message.id);
       if (!pending) continue;
       pendingHost.delete(message.id);
       pending.reject(new Error(message.error));
     }
+  }
+  if (start > 0) {
+    buffered = start === buffered.length ? "" : buffered.slice(start);
   }
 }

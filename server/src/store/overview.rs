@@ -8,7 +8,8 @@ use sqlx::Row;
 
 use crate::{
     model::{
-        Overview, OverviewMetrics, OverviewModelUsage, TokenUsageBucket, TokenUsageGranularity,
+        compute_tokens_per_second, Overview, OverviewMetrics, OverviewModelUsage, TokenUsageBucket,
+        TokenUsageGranularity,
     },
     Result,
 };
@@ -87,7 +88,40 @@ impl Store {
                 COALESCE(SUM(COALESCE(input_tokens, 0)), 0) AS input_tokens,
                 COALESCE(SUM(COALESCE(cache_read_tokens, 0)), 0) AS cache_read_tokens,
                 COALESCE(SUM(COALESCE(cache_write_tokens, 0)), 0) AS cache_write_tokens,
-                COALESCE(SUM(COALESCE(output_tokens, 0)), 0) AS output_tokens
+                COALESCE(SUM(COALESCE(output_tokens, 0)), 0) AS output_tokens,
+                COALESCE(SUM(
+                    CASE
+                        WHEN status != 'running'
+                            AND duration_ms IS NOT NULL AND duration_ms > 0
+                            AND COALESCE(output_tokens, estimated_output_tokens, 0) > 0
+                        THEN COALESCE(output_tokens, estimated_output_tokens, 0)
+                            + CASE
+                                WHEN output_tokens IS NOT NULL
+                                    AND reasoning_tokens IS NOT NULL AND reasoning_tokens > 0
+                                    AND total_tokens = COALESCE(input_tokens, 0)
+                                        + COALESCE(cache_read_tokens, 0)
+                                        + COALESCE(cache_write_tokens, 0)
+                                        + output_tokens
+                                        + reasoning_tokens
+                                THEN reasoning_tokens
+                                ELSE 0
+                            END
+                        ELSE 0
+                    END
+                ), 0) AS tps_output_tokens,
+                COALESCE(SUM(
+                    CASE
+                        WHEN status != 'running'
+                            AND duration_ms IS NOT NULL AND duration_ms > 0
+                            AND COALESCE(output_tokens, estimated_output_tokens, 0) > 0
+                        THEN CASE
+                            WHEN ttfr_ms IS NOT NULL AND ttfr_ms >= 0 AND ttfr_ms < duration_ms THEN duration_ms - ttfr_ms
+                            WHEN ttft_ms IS NOT NULL AND ttft_ms >= 0 AND ttft_ms < duration_ms THEN duration_ms - ttft_ms
+                            ELSE duration_ms
+                        END
+                        ELSE 0
+                    END
+                ), 0) AS tps_generation_ms
              FROM llm_calls
              WHERE (? IS NULL OR created_at_ms >= ?)
                AND (? IS NULL OR created_at_ms < ?)
@@ -104,6 +138,8 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         let mut cost = 0.0_f64;
+        let mut total_tps_output_tokens = 0_u64;
+        let mut total_tps_generation_ms = 0_i64;
         let by_model = model_rows
             .into_iter()
             .map(|row| {
@@ -112,6 +148,11 @@ impl Store {
                 let model_cache_read = non_negative(row.try_get("cache_read_tokens")?);
                 let model_cache_write = non_negative(row.try_get("cache_write_tokens")?);
                 let model_output = non_negative(row.try_get("output_tokens")?);
+                let model_tps_output = non_negative(row.try_get("tps_output_tokens")?) as u64;
+                let model_tps_generation_ms = non_negative(row.try_get("tps_generation_ms")?);
+                total_tps_output_tokens = total_tps_output_tokens.saturating_add(model_tps_output);
+                total_tps_generation_ms =
+                    total_tps_generation_ms.saturating_add(model_tps_generation_ms);
                 let (input_price, output_price, cache_read_price, cache_write_price) =
                     pricing.prices_for(&model_id);
                 let model_cost = (model_input as f64 * input_price
@@ -129,6 +170,10 @@ impl Store {
                     cache_write_tokens: model_cache_write,
                     output_tokens: model_output,
                     cost: model_cost,
+                    tokens_per_second: compute_tokens_per_second(
+                        model_tps_output,
+                        model_tps_generation_ms,
+                    ),
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -144,6 +189,10 @@ impl Store {
             cache_write_tokens,
             output_tokens,
             cost,
+            tokens_per_second: compute_tokens_per_second(
+                total_tps_output_tokens,
+                total_tps_generation_ms,
+            ),
         };
 
         let (token_usage_granularity, bucket_ms, series_start_ms, bucket_count) =
@@ -575,5 +624,156 @@ mod tests {
         // model-b uses global prices: 200k * 25 / 1M = 5.0
         assert!((model_b.cost - 5.0).abs() < 1e-9);
         assert!((overview.metrics.cost - 9.30).abs() < 1e-9);
+    }
+
+    #[tokio::test]
+    async fn overview_computes_weighted_generation_tps_per_model_and_total() {
+        let (_directory, store) = store().await;
+        // Call 1: model-a, 200 output tokens, duration 2500ms, ttfr 500ms -> 2000ms gen (100 tok/s)
+        store
+            .start_llm_call(&NewLlmCall {
+                call_id: "c1".into(),
+                run_id: "r1".into(),
+                conversation_id: "conv".into(),
+                provider_call_index: 0,
+                model_hash: "m-a".into(),
+                protocol_type: ProtocolType::Provider,
+                endpoint_url: "https://example.test".into(),
+                model_id: "model-a".into(),
+                display_name: "Model A".into(),
+                reasoning_effort: None,
+                fast: false,
+                message_count: 1,
+                tool_count: 0,
+                detailed: false,
+            })
+            .await
+            .unwrap();
+        store
+            .record_llm_first_valid_response("c1", 500)
+            .await
+            .unwrap();
+        store
+            .record_llm_usage(
+                "c1",
+                Usage {
+                    output_tokens: Some(200),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        store
+            .finish_llm_call("c1", "completed", None, 2_500, None, None)
+            .await
+            .unwrap();
+
+        // Call 2: model-a, estimated 100 output tokens (no usage), duration 1500ms, ttft 500ms -> 1000ms gen (100 tok/s)
+        store
+            .start_llm_call(&NewLlmCall {
+                call_id: "c2".into(),
+                run_id: "r2".into(),
+                conversation_id: "conv".into(),
+                provider_call_index: 0,
+                model_hash: "m-a".into(),
+                protocol_type: ProtocolType::Provider,
+                endpoint_url: "https://example.test".into(),
+                model_id: "model-a".into(),
+                display_name: "Model A".into(),
+                reasoning_effort: None,
+                fast: false,
+                message_count: 1,
+                tool_count: 0,
+                detailed: false,
+            })
+            .await
+            .unwrap();
+        store.record_llm_first_text("c2", 500).await.unwrap();
+        store
+            .record_llm_chunks("c2", &[], false, Some(100))
+            .await
+            .unwrap();
+        store
+            .finish_llm_call("c2", "completed", None, 1_500, None, None)
+            .await
+            .unwrap();
+
+        // Call 3: model-b, 50 output tokens, no ttfr/ttft, duration 1000ms -> 1000ms gen (50 tok/s)
+        record_model(
+            &store,
+            "c3",
+            "model-b",
+            "Model B",
+            ProtocolType::Provider,
+            Usage {
+                output_tokens: Some(50),
+                ..Default::default()
+            },
+        )
+        .await;
+        sqlx::query("UPDATE llm_calls SET duration_ms = 1000 WHERE call_id = 'c3'")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+
+        // Call 4: model-b, zero output tokens -> must not dilute model-b TPS
+        record_model(
+            &store,
+            "c4",
+            "model-b",
+            "Model B",
+            ProtocolType::Provider,
+            Usage {
+                output_tokens: Some(0),
+                ..Default::default()
+            },
+        )
+        .await;
+        sqlx::query("UPDATE llm_calls SET duration_ms = 5000 WHERE call_id = 'c4'")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+
+        // Call 5: running call -> must be excluded from overview TPS
+        store
+            .start_llm_call(&NewLlmCall {
+                call_id: "c5".into(),
+                run_id: "r5".into(),
+                conversation_id: "conv".into(),
+                provider_call_index: 0,
+                model_hash: "m-b".into(),
+                protocol_type: ProtocolType::Provider,
+                endpoint_url: "https://example.test".into(),
+                model_id: "model-b".into(),
+                display_name: "Model B".into(),
+                reasoning_effort: None,
+                fast: false,
+                message_count: 1,
+                tool_count: 0,
+                detailed: false,
+            })
+            .await
+            .unwrap();
+        store
+            .record_llm_chunks("c5", &[], false, Some(999))
+            .await
+            .unwrap();
+
+        let overview = store.overview(None, None, None, None, None).await.unwrap();
+        let model_a = overview
+            .by_model
+            .iter()
+            .find(|model| model.model_id == "model-a")
+            .unwrap();
+        let model_b = overview
+            .by_model
+            .iter()
+            .find(|model| model.model_id == "model-b")
+            .unwrap();
+
+        assert!((model_a.tokens_per_second.unwrap() - 100.0).abs() < 1e-9);
+        assert!((model_b.tokens_per_second.unwrap() - 50.0).abs() < 1e-9);
+        // Overall: (200 + 100 + 50) tokens / (2.0 + 1.0 + 1.0) s = 350 / 4.0 = 87.5 tok/s
+        assert!((overview.metrics.tokens_per_second.unwrap() - 87.5).abs() < 1e-9);
     }
 }

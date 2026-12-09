@@ -66,6 +66,45 @@ pub fn router(
         })
 }
 
+/// Isolated router exposed behind the opt-in Cloudflare Quick Tunnel.
+/// Mounts ONLY the API-key-authenticated `/v1/*` and `/byok/v1/*` endpoints
+/// plus a static `/health` probe; management routes (`/__byok-api__/*`) are
+/// never mounted on this listener.
+pub fn tunnel_router(
+    store: Store,
+    providers: ProviderRegistry,
+    protocol: Arc<dyn Protocol>,
+    native: Option<NativeForwarder>,
+) -> Router {
+    let state = ApiState {
+        store,
+        providers,
+        protocol,
+        native,
+    };
+    Router::new()
+        .route("/health", get(tunnel_health))
+        .route("/v1/models", get(list_models))
+        .route("/v1/chat/completions", post(chat))
+        .route("/v1/responses", post(responses))
+        .route("/v1/messages", post(messages))
+        .route("/v1/images/generations", post(images::generations))
+        .route("/v1/images/edits", post(images::edits))
+        .route("/byok/v1/models", get(list_models))
+        .route("/byok/v1/chat/completions", post(chat))
+        .route("/byok/v1/responses", post(responses))
+        .route("/byok/v1/messages", post(messages))
+        .route("/byok/v1/images/generations", post(images::generations))
+        .route("/byok/v1/images/edits", post(images::edits))
+        .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
+        .layer(tower_http::cors::CorsLayer::permissive())
+        .with_state(state)
+}
+
+async fn tunnel_health() -> impl IntoResponse {
+    Json(json!({ "status": "ok", "service": "keybridge-api" }))
+}
+
 fn api_error(status: StatusCode, message: impl std::fmt::Display) -> Response {
     (status, Json(json!({"error":{"message":message.to_string(),"type":if status.is_client_error() { "invalid_request_error" } else { "server_error" }}}))).into_response()
 }

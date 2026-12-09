@@ -77,7 +77,7 @@ defineProvider({
                 store.clone(),
                 crate::network::NetworkClients::new(store.clone()),
             ),
-            store,
+            clients: crate::network::NetworkClients::new(store),
             entries: RwLock::new(Some(vec![entry.clone()])),
             workers: Mutex::new(HashMap::new()),
             oauth_sessions: Mutex::new(HashMap::new()),

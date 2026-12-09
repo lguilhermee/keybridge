@@ -46,7 +46,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 621,
+          "line": 625,
           "column": 19
         }
       ]
@@ -58,17 +58,17 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 88,
+          "line": 90,
           "column": 35
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 116,
+          "line": 118,
           "column": 41
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 189,
+          "line": 191,
           "column": 27
         }
       ]
@@ -104,7 +104,7 @@
       "refs": [
         {
           "file": "shell/WindowControls.tsx",
-          "line": 38,
+          "line": 39,
           "column": 37
         }
       ]
@@ -116,12 +116,12 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 572,
+          "line": 576,
           "column": 22
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 578,
+          "line": 582,
           "column": 28
         }
       ]
@@ -202,6 +202,18 @@
         }
       ]
     },
+    "031a8f0f659df890": {
+      "source": "Failed",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/NetworkSection.tsx",
+          "line": 249,
+          "column": 14
+        }
+      ]
+    },
     "033c019bb8a1196e": {
       "source": "Each new message starts with the next model in the list; the following models are fallbacks.",
       "kind": "text",
@@ -248,17 +260,17 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 47,
+          "line": 56,
           "column": 6
         },
         {
           "file": "features/calls/CallSidePanel.tsx",
-          "line": 54,
+          "line": 55,
           "column": 6
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 73,
+          "line": 74,
           "column": 32
         }
       ]
@@ -270,12 +282,12 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 595,
+          "line": 599,
           "column": 22
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 605,
+          "line": 609,
           "column": 28
         }
       ]
@@ -304,6 +316,23 @@
         }
       ]
     },
+    "05f63f90e616fcc9": {
+      "source": "TPS",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallsTable.tsx",
+          "line": 84,
+          "column": 3
+        },
+        {
+          "file": "features/overview/models/ModelBreakdown.tsx",
+          "line": 30,
+          "column": 16
+        }
+      ]
+    },
     "0618a0d35b9b41b8": {
       "source": "{calls} call records - {traces} trace records",
       "kind": "template",
@@ -326,12 +355,12 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 20,
+          "line": 28,
           "column": 61
         },
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 21,
+          "line": 29,
           "column": 53
         },
         {
@@ -382,7 +411,7 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 457,
+          "line": 459,
           "column": 17
         }
       ]
@@ -399,7 +428,7 @@
         },
         {
           "file": "features/overview/OverviewPage.tsx",
-          "line": 79,
+          "line": 69,
           "column": 18
         },
         {
@@ -433,7 +462,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 76,
+          "line": 74,
           "column": 5
         }
       ]
@@ -445,7 +474,7 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 69,
+          "line": 78,
           "column": 44
         }
       ]
@@ -459,7 +488,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 118,
+          "line": 116,
           "column": 46
         }
       ]
@@ -483,7 +512,7 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 24,
+          "line": 32,
           "column": 6
         },
         {
@@ -502,12 +531,12 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 125,
+          "line": 123,
           "column": 46
         },
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 143,
+          "line": 141,
           "column": 46
         }
       ]
@@ -529,6 +558,18 @@
         }
       ]
     },
+    "0d21bd52022ca7f7": {
+      "source": "Online",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 416,
+          "column": 48
+        }
+      ]
+    },
     "0e6b00ca9ff6cdfc": {
       "source": "{count} calls",
       "kind": "template",
@@ -538,7 +579,7 @@
       "refs": [
         {
           "file": "features/calls/CallsTable.tsx",
-          "line": 91,
+          "line": 106,
           "column": 53
         }
       ]
@@ -548,6 +589,16 @@
       "kind": "text",
       "placeholders": [],
       "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 284,
+          "column": 25
+        },
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 285,
+          "column": 20
+        },
         {
           "file": "features/overview/OverviewTimeRangeFilter.tsx",
           "line": 94,
@@ -606,7 +657,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 202,
+          "line": 205,
           "column": 27
         }
       ]
@@ -618,12 +669,12 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 109,
+          "line": 117,
           "column": 20
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 109,
+          "line": 111,
           "column": 21
         }
       ]
@@ -683,7 +734,7 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 181,
+          "line": 189,
           "column": 14
         },
         {
@@ -729,12 +780,12 @@
         },
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 34,
+          "line": 35,
           "column": 18
         },
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 40,
+          "line": 41,
           "column": 22
         }
       ]
@@ -797,6 +848,20 @@
         }
       ]
     },
+    "12dd108ecbbc5874": {
+      "source": "{count} online",
+      "kind": "template",
+      "placeholders": [
+        "count"
+      ],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 398,
+          "column": 24
+        }
+      ]
+    },
     "13690808199d1d28": {
       "source": "TAB settings saved",
       "kind": "text",
@@ -804,7 +869,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 78,
+          "line": 80,
           "column": 15
         }
       ]
@@ -828,8 +893,20 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 454,
+          "line": 456,
           "column": 17
+        }
+      ]
+    },
+    "13f75f43bbadf854": {
+      "source": "Unable to reject device",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 226,
+          "column": 53
         }
       ]
     },
@@ -840,7 +917,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 326,
+          "line": 328,
           "column": 23
         }
       ]
@@ -864,12 +941,12 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 419,
+          "line": 421,
           "column": 18
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 423,
+          "line": 425,
           "column": 16
         }
       ]
@@ -894,6 +971,11 @@
       "placeholders": [],
       "refs": [
         {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 389,
+          "column": 46
+        },
+        {
           "file": "features/providers/ApiKeyProviderDetail.tsx",
           "line": 249,
           "column": 20
@@ -910,42 +992,42 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 94,
+          "line": 96,
           "column": 119
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 270,
+          "line": 272,
           "column": 41
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 314,
+          "line": 316,
           "column": 22
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 411,
+          "line": 413,
           "column": 123
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 551,
+          "line": 555,
           "column": 36
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 76,
+          "line": 84,
           "column": 119
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 171,
+          "line": 179,
           "column": 119
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 253,
+          "line": 339,
           "column": 32
         },
         {
@@ -984,8 +1066,20 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 71,
+          "line": 72,
           "column": 26
+        }
+      ]
+    },
+    "16c12ce905330bde": {
+      "source": "Starting tunnel...",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/NetworkSection.tsx",
+          "line": 245,
+          "column": 14
         }
       ]
     },
@@ -1001,7 +1095,7 @@
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 264,
+          "line": 350,
           "column": 25
         }
       ]
@@ -1087,7 +1181,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 628,
+          "line": 695,
           "column": 21
         }
       ]
@@ -1111,12 +1205,17 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 93,
+          "line": 100,
           "column": 20
         },
         {
           "file": "features/cursor/LegacyModelImport.tsx",
           "line": 58,
+          "column": 20
+        },
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 381,
           "column": 20
         },
         {
@@ -1151,37 +1250,37 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 93,
+          "line": 95,
           "column": 64
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 268,
+          "line": 270,
           "column": 78
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 315,
+          "line": 317,
           "column": 21
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 410,
+          "line": 412,
           "column": 128
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 549,
+          "line": 553,
           "column": 64
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 75,
+          "line": 83,
           "column": 64
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 170,
+          "line": 178,
           "column": 64
         },
         {
@@ -1220,7 +1319,7 @@
       "refs": [
         {
           "file": "features/calls/CallsTable.tsx",
-          "line": 90,
+          "line": 105,
           "column": 81
         }
       ]
@@ -1232,13 +1331,25 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 318,
+          "line": 320,
           "column": 14
         },
         {
           "file": "features/settings/sections/UsageDataSection.tsx",
           "line": 195,
           "column": 72
+        }
+      ]
+    },
+    "1a4f630ac1b69fd0": {
+      "source": "Stopped",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 259,
+          "column": 9
         }
       ]
     },
@@ -1331,7 +1442,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 109,
+          "line": 112,
           "column": 20
         }
       ]
@@ -1372,6 +1483,18 @@
         }
       ]
     },
+    "1de02aa88e9ee4a5": {
+      "source": "Cursor Remote Control runs inside Cursor's Agents Window (not the classic editor window). Open Cursor's Agents Window and enable Remote Control in its Settings -> Remote Control.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 425,
+          "column": 20
+        }
+      ]
+    },
     "1e345bfc6ef528b9": {
       "source": "Token usage: {tokens}",
       "kind": "template",
@@ -1393,12 +1516,12 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 31,
+          "line": 39,
           "column": 63
         },
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 49,
+          "line": 58,
           "column": 56
         },
         {
@@ -1408,7 +1531,7 @@
         },
         {
           "file": "features/calls/CallSidePanel.tsx",
-          "line": 56,
+          "line": 57,
           "column": 56
         }
       ]
@@ -1420,7 +1543,7 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 158,
+          "line": 166,
           "column": 15
         }
       ]
@@ -1461,17 +1584,17 @@
       "refs": [
         {
           "file": "features/calls/CallSidePanel.tsx",
-          "line": 53,
+          "line": 54,
           "column": 6
         },
         {
           "file": "features/calls/CallsTable.tsx",
-          "line": 70,
+          "line": 85,
           "column": 3
         },
         {
           "file": "features/overview/models/ModelBreakdown.tsx",
-          "line": 30,
+          "line": 31,
           "column": 16
         }
       ]
@@ -1485,7 +1608,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 104,
+          "line": 102,
           "column": 5
         }
       ]
@@ -1521,13 +1644,25 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 167,
+          "line": 175,
           "column": 80
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 184,
+          "line": 192,
           "column": 135
+        }
+      ]
+    },
+    "21fd79c7de52e1cf": {
+      "source": "Last seen",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 535,
+          "column": 24
         }
       ]
     },
@@ -1581,6 +1716,11 @@
           "column": 7
         },
         {
+          "file": "features/settings/sections/NetworkSection.tsx",
+          "line": 247,
+          "column": 14
+        },
+        {
           "file": "shell/IconRail.tsx",
           "line": 41,
           "column": 57
@@ -1609,8 +1749,22 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 248,
+          "line": 251,
           "column": 34
+        }
+      ]
+    },
+    "22d1c8df2dfcf38e": {
+      "source": "Running on {url}",
+      "kind": "template",
+      "placeholders": [
+        "url"
+      ],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 258,
+          "column": 26
         }
       ]
     },
@@ -1623,7 +1777,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 86,
+          "line": 84,
           "column": 5
         }
       ]
@@ -1635,7 +1789,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 568,
+          "line": 572,
           "column": 25
         }
       ]
@@ -1684,17 +1838,17 @@
         {
           "file": "features/calls/CallsPage.tsx",
           "line": 54,
-          "column": 152
+          "column": 173
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 71,
+          "line": 72,
           "column": 49
         },
         {
           "file": "features/overview/OverviewPage.tsx",
-          "line": 79,
-          "column": 152
+          "line": 69,
+          "column": 173
         }
       ]
     },
@@ -1705,7 +1859,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 70,
+          "line": 71,
           "column": 87
         },
         {
@@ -1775,7 +1929,7 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 27,
+          "line": 35,
           "column": 6
         },
         {
@@ -1871,7 +2025,7 @@
       "refs": [
         {
           "file": "features/overview/OverviewPage.tsx",
-          "line": 191,
+          "line": 180,
           "column": 15
         }
       ]
@@ -1895,7 +2049,7 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 29,
+          "line": 37,
           "column": 6
         },
         {
@@ -1938,7 +2092,7 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 165,
+          "line": 173,
           "column": 14
         },
         {
@@ -1972,6 +2126,18 @@
         }
       ]
     },
+    "2db69b632cc9734c": {
+      "source": "Minimize to tray disabled",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/GeneralSection.tsx",
+          "line": 137,
+          "column": 57
+        }
+      ]
+    },
     "2e146b50a578f197": {
       "source": "Call information",
       "kind": "text",
@@ -1979,7 +2145,7 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 55,
+          "line": 64,
           "column": 29
         }
       ]
@@ -2020,7 +2186,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 432,
+          "line": 434,
           "column": 17
         }
       ]
@@ -2106,8 +2272,20 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 75,
+          "line": 84,
           "column": 55
+        }
+      ]
+    },
+    "31a94a7e2429a9ee": {
+      "source": "Pair a phone",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 443,
+          "column": 24
         }
       ]
     },
@@ -2142,7 +2320,7 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 30,
+          "line": 38,
           "column": 6
         },
         {
@@ -2205,12 +2383,12 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 69,
+          "line": 70,
           "column": 7
         },
         {
           "file": "features/calls/CallsTable.tsx",
-          "line": 65,
+          "line": 79,
           "column": 3
         }
       ]
@@ -2272,7 +2450,7 @@
       "refs": [
         {
           "file": "features/calls/CallSidePanel.tsx",
-          "line": 86,
+          "line": 87,
           "column": 85
         }
       ]
@@ -2298,7 +2476,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 109,
+          "line": 107,
           "column": 5
         }
       ]
@@ -2310,7 +2488,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 72,
+          "line": 73,
           "column": 7
         }
       ]
@@ -2334,7 +2512,7 @@
       "refs": [
         {
           "file": "features/calls/CallsTable.tsx",
-          "line": 67,
+          "line": 81,
           "column": 3
         },
         {
@@ -2378,7 +2556,7 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 20,
+          "line": 28,
           "column": 6
         },
         {
@@ -2388,7 +2566,7 @@
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 69,
+          "line": 70,
           "column": 31
         }
       ]
@@ -2412,7 +2590,7 @@
       "refs": [
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 42,
+          "line": 43,
           "column": 39
         }
       ]
@@ -2513,7 +2691,7 @@
       "refs": [
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 64,
+          "line": 65,
           "column": 36
         }
       ]
@@ -2561,7 +2739,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 250,
+          "line": 252,
           "column": 15
         }
       ]
@@ -2600,6 +2778,18 @@
         }
       ]
     },
+    "3ee75029c70e284c": {
+      "source": "Verification code",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 532,
+          "column": 24
+        }
+      ]
+    },
     "3f8644f2516f3229": {
       "source": "Cursor tracing",
       "kind": "text",
@@ -2607,13 +2797,25 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 73,
+          "line": 82,
           "column": 62
         },
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 78,
+          "line": 87,
           "column": 20
+        }
+      ]
+    },
+    "40806b98a7df3aeb": {
+      "source": "Generate a pairing code to display a QR code.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 463,
+          "column": 24
         }
       ]
     },
@@ -2679,6 +2881,11 @@
       "placeholders": [],
       "refs": [
         {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 488,
+          "column": 29
+        },
+        {
           "file": "features/providers/ProviderResourceList.tsx",
           "line": 180,
           "column": 28
@@ -2728,12 +2935,12 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 299,
+          "line": 302,
           "column": 30
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 304,
+          "line": 307,
           "column": 23
         }
       ]
@@ -2745,8 +2952,22 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 173,
+          "line": 180,
           "column": 48
+        }
+      ]
+    },
+    "43315d79d02c7823": {
+      "source": "Expires in {time}",
+      "kind": "template",
+      "placeholders": [
+        "time"
+      ],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 489,
+          "column": 29
         }
       ]
     },
@@ -2769,7 +2990,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 263,
+          "line": 266,
           "column": 32
         }
       ]
@@ -2781,7 +3002,7 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 157,
+          "line": 165,
           "column": 14
         },
         {
@@ -2851,7 +3072,7 @@
       "refs": [
         {
           "file": "shell/WindowControls.tsx",
-          "line": 38,
+          "line": 39,
           "column": 59
         }
       ]
@@ -2880,32 +3101,32 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 97,
+          "line": 99,
           "column": 94
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 279,
+          "line": 281,
           "column": 10
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 414,
+          "line": 416,
           "column": 112
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 556,
+          "line": 560,
           "column": 8
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 79,
+          "line": 87,
           "column": 73
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 175,
+          "line": 183,
           "column": 8
         },
         {
@@ -2939,8 +3160,22 @@
         },
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 158,
+          "line": 186,
           "column": 17
+        }
+      ]
+    },
+    "4775cc2a24b39303": {
+      "source": "Custom URL ({url})",
+      "kind": "template",
+      "placeholders": [
+        "url"
+      ],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 264,
+          "column": 9
         }
       ]
     },
@@ -2956,22 +3191,22 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 138,
+          "line": 140,
           "column": 81
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 265,
+          "line": 267,
           "column": 8
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 448,
+          "line": 450,
           "column": 48
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 207,
+          "line": 215,
           "column": 141
         }
       ]
@@ -2983,7 +3218,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 92,
+          "line": 99,
           "column": 14
         }
       ]
@@ -2995,7 +3230,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 125,
+          "line": 127,
           "column": 21
         }
       ]
@@ -3029,7 +3264,7 @@
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 213,
+          "line": 221,
           "column": 140
         }
       ]
@@ -3050,6 +3285,18 @@
         }
       ]
     },
+    "49286f33b674a0a6": {
+      "source": "Generating...",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 449,
+          "column": 28
+        }
+      ]
+    },
     "494ca78f7374e46f": {
       "source": "Custom",
       "kind": "text",
@@ -3062,22 +3309,22 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 89,
+          "line": 91,
           "column": 12
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 117,
+          "line": 119,
           "column": 41
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 167,
+          "line": 175,
           "column": 95
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 184,
+          "line": 192,
           "column": 177
         }
       ]
@@ -3089,7 +3336,7 @@
       "refs": [
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 108,
+          "line": 111,
           "column": 25
         }
       ]
@@ -3137,17 +3384,17 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 124,
+          "line": 126,
           "column": 22
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 130,
+          "line": 132,
           "column": 25
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 141,
+          "line": 143,
           "column": 20
         }
       ]
@@ -3174,7 +3421,7 @@
       "refs": [
         {
           "file": "features/calls/CallsTable.tsx",
-          "line": 58,
+          "line": 72,
           "column": 55
         }
       ]
@@ -3186,12 +3433,12 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 60,
+          "line": 69,
           "column": 39
         },
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 67,
+          "line": 76,
           "column": 72
         }
       ]
@@ -3203,7 +3450,7 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 63,
+          "line": 72,
           "column": 44
         }
       ]
@@ -3227,12 +3474,12 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 116,
+          "line": 124,
           "column": 14
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 286,
+          "line": 288,
           "column": 27
         }
       ]
@@ -3244,7 +3491,7 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 124,
+          "line": 132,
           "column": 14
         },
         {
@@ -3278,7 +3525,7 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 36,
+          "line": 44,
           "column": 6
         },
         {
@@ -3288,7 +3535,7 @@
         },
         {
           "file": "features/calls/CallsTable.tsx",
-          "line": 71,
+          "line": 86,
           "column": 3
         }
       ]
@@ -3300,7 +3547,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 620,
+          "line": 624,
           "column": 19
         }
       ]
@@ -3316,6 +3563,18 @@
           "file": "features/providers/ApiKeyProviderDetail.tsx",
           "line": 59,
           "column": 9
+        }
+      ]
+    },
+    "50a847dd76b9b448": {
+      "source": "Device revoked",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 213,
+          "column": 21
         }
       ]
     },
@@ -3372,12 +3631,12 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 49,
+          "line": 58,
           "column": 6
         },
         {
           "file": "features/calls/CallSidePanel.tsx",
-          "line": 56,
+          "line": 57,
           "column": 6
         }
       ]
@@ -3414,8 +3673,13 @@
       "placeholders": [],
       "refs": [
         {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 175,
+          "column": 15
+        },
+        {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 386,
+          "line": 388,
           "column": 15
         }
       ]
@@ -3427,12 +3691,12 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 276,
+          "line": 278,
           "column": 10
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 308,
+          "line": 310,
           "column": 16
         }
       ]
@@ -3475,8 +3739,13 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 249,
+          "line": 252,
           "column": 30
+        },
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 256,
+          "column": 7
         }
       ]
     },
@@ -3487,13 +3756,25 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 292,
+          "line": 295,
           "column": 24
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 293,
+          "line": 296,
           "column": 23
+        }
+      ]
+    },
+    "553c47a69ce26faf": {
+      "source": "Minimize to tray enabled",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/GeneralSection.tsx",
+          "line": 137,
+          "column": 25
         }
       ]
     },
@@ -3509,7 +3790,7 @@
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 86,
+          "line": 94,
           "column": 19
         }
       ]
@@ -3574,12 +3855,12 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 108,
+          "line": 116,
           "column": 14
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 101,
+          "line": 103,
           "column": 94
         }
       ]
@@ -3591,7 +3872,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 457,
+          "line": 459,
           "column": 38
         }
       ]
@@ -3603,13 +3884,25 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 149,
+          "line": 157,
           "column": 14
         },
         {
           "file": "features/settings/sections/UsageDataSection.tsx",
           "line": 206,
           "column": 25
+        }
+      ]
+    },
+    "574102838d6300a1": {
+      "source": "Unable to generate pairing code",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 197,
+          "column": 50
         }
       ]
     },
@@ -3637,6 +3930,18 @@
         }
       ]
     },
+    "57d6b8baec325487": {
+      "source": "Remote port",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 344,
+          "column": 55
+        }
+      ]
+    },
     "57e6bd9924952947": {
       "source": "Local: on",
       "kind": "text",
@@ -3644,7 +3949,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 70,
+          "line": 71,
           "column": 70
         },
         {
@@ -3663,7 +3968,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 136,
+          "line": 134,
           "column": 46
         }
       ]
@@ -3689,6 +3994,18 @@
           "file": "features/providers/ModelTestResult.tsx",
           "line": 50,
           "column": 80
+        }
+      ]
+    },
+    "58a95e1515a1d0c1": {
+      "source": "Public API URL copied",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/NetworkSection.tsx",
+          "line": 328,
+          "column": 15
         }
       ]
     },
@@ -3730,7 +4047,7 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 58,
+          "line": 67,
           "column": 32
         }
       ]
@@ -3761,13 +4078,42 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 308,
+          "line": 311,
           "column": 30
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 312,
+          "line": 315,
           "column": 23
+        }
+      ]
+    },
+    "5aa732013fe81465": {
+      "source": "Public API tunnel",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/NetworkSection.tsx",
+          "line": 361,
+          "column": 22
+        },
+        {
+          "file": "features/settings/sections/NetworkSection.tsx",
+          "line": 365,
+          "column": 20
+        }
+      ]
+    },
+    "5b28bcf886a27999": {
+      "source": "Unable to revoke device",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 214,
+          "column": 53
         }
       ]
     },
@@ -3782,6 +4128,18 @@
           "file": "features/settings/sections/AboutSection.tsx",
           "line": 53,
           "column": 13
+        }
+      ]
+    },
+    "5bc566259c540afb": {
+      "source": "Tunnel status",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/NetworkSection.tsx",
+          "line": 374,
+          "column": 24
         }
       ]
     },
@@ -3844,13 +4202,25 @@
       "refs": [
         {
           "file": "shell/WindowControls.tsx",
-          "line": 44,
+          "line": 45,
           "column": 19
         },
         {
           "file": "shell/WindowControls.tsx",
-          "line": 45,
+          "line": 46,
           "column": 14
+        }
+      ]
+    },
+    "5cd5777f14f04ac0": {
+      "source": "Public URL must start with http:// or https://",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 180,
+          "column": 15
         }
       ]
     },
@@ -3890,17 +4260,17 @@
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 69,
+          "line": 70,
           "column": 59
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 298,
+          "line": 301,
           "column": 57
         },
         {
           "file": "features/calls/CallsTable.tsx",
-          "line": 66,
+          "line": 80,
           "column": 3
         },
         {
@@ -3910,7 +4280,7 @@
         },
         {
           "file": "features/overview/OverviewPage.tsx",
-          "line": 79,
+          "line": 69,
           "column": 6
         },
         {
@@ -3961,12 +4331,12 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 263,
+          "line": 266,
           "column": 60
         },
         {
           "file": "features/calls/CallsTable.tsx",
-          "line": 74,
+          "line": 89,
           "column": 83
         }
       ]
@@ -3978,7 +4348,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 133,
+          "line": 131,
           "column": 40
         }
       ]
@@ -3997,6 +4367,18 @@
           "file": "features/providers/ProviderResourceList.tsx",
           "line": 196,
           "column": 42
+        }
+      ]
+    },
+    "6007acbe30b2cd98": {
+      "source": "Approve",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 565,
+          "column": 34
         }
       ]
     },
@@ -4021,6 +4403,18 @@
           "file": "features/antigravity/AntigravityPage.tsx",
           "line": 19,
           "column": 28
+        }
+      ]
+    },
+    "6085532ed774d0e8": {
+      "source": "Custom public URL (optional)",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 358,
+          "column": 53
         }
       ]
     },
@@ -4072,7 +4466,7 @@
         },
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 170,
+          "line": 198,
           "column": 17
         }
       ]
@@ -4084,7 +4478,7 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 73,
+          "line": 81,
           "column": 30
         }
       ]
@@ -4149,6 +4543,18 @@
         }
       ]
     },
+    "639538c63bb5f932": {
+      "source": "Trusted",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 87,
+          "column": 28
+        }
+      ]
+    },
     "63a0958b1626d3ce": {
       "source": "Non-cached input: {tokens}",
       "kind": "template",
@@ -4158,7 +4564,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 95,
+          "line": 93,
           "column": 5
         }
       ]
@@ -4187,6 +4593,40 @@
         }
       ]
     },
+    "645ec05ca5177f1f": {
+      "source": "Network address",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 471,
+          "column": 31
+        },
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 475,
+          "column": 36
+        }
+      ]
+    },
+    "65442e831db42b95": {
+      "source": "Unable to copy to clipboard",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 81,
+          "column": 21
+        },
+        {
+          "file": "features/settings/sections/NetworkSection.tsx",
+          "line": 264,
+          "column": 21
+        }
+      ]
+    },
     "6608bab9ab43b98b": {
       "source": "Quick time ranges",
       "kind": "text",
@@ -4206,7 +4646,7 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 166,
+          "line": 174,
           "column": 20
         },
         {
@@ -4225,7 +4665,7 @@
       "refs": [
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 35,
+          "line": 36,
           "column": 17
         }
       ]
@@ -4249,12 +4689,12 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 192,
+          "line": 200,
           "column": 22
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 210,
+          "line": 218,
           "column": 48
         }
       ]
@@ -4271,6 +4711,18 @@
         }
       ]
     },
+    "67701c0585a83ae9": {
+      "source": "Works with BYOK models and any phone without requiring Cursor cloud relay.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 319,
+          "column": 25
+        }
+      ]
+    },
     "67908a8d41024d69": {
       "source": "Token usage",
       "kind": "text",
@@ -4278,7 +4730,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 115,
+          "line": 113,
           "column": 40
         }
       ]
@@ -4319,6 +4771,28 @@
         }
       ]
     },
+    "69121d9b64067fb7": {
+      "source": "TPS (tokens/s)",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/calls/CallsPage.tsx",
+          "line": 54,
+          "column": 152
+        },
+        {
+          "file": "features/calls/CallsPage.tsx",
+          "line": 73,
+          "column": 27
+        },
+        {
+          "file": "features/overview/OverviewPage.tsx",
+          "line": 69,
+          "column": 152
+        }
+      ]
+    },
     "696f59c1ba50670c": {
       "source": "Connectivity tests completed: {successful} succeeded, {failed} failed",
       "kind": "template",
@@ -4353,7 +4827,7 @@
       "refs": [
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 121,
+          "line": 124,
           "column": 25
         }
       ]
@@ -4367,6 +4841,18 @@
           "file": "features/providers/ProviderResourceList.tsx",
           "line": 56,
           "column": 66
+        }
+      ]
+    },
+    "6aba593f952e763e": {
+      "source": "Unnamed device",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 544,
+          "column": 75
         }
       ]
     },
@@ -4413,17 +4899,17 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 108,
+          "line": 110,
           "column": 22
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 113,
+          "line": 115,
           "column": 24
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 137,
+          "line": 139,
           "column": 20
         }
       ]
@@ -4449,6 +4935,18 @@
           "file": "features/providers/ModelEditor.tsx",
           "line": 172,
           "column": 165
+        }
+      ]
+    },
+    "6ba0bdeccb426d7b": {
+      "source": "Device",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 530,
+          "column": 24
         }
       ]
     },
@@ -4539,7 +5037,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 104,
+          "line": 111,
           "column": 121
         }
       ]
@@ -4577,8 +5075,20 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 101,
+          "line": 108,
           "column": 11
+        }
+      ]
+    },
+    "6e0a0b9d8c5ee4d9": {
+      "source": "Device ID",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 531,
+          "column": 24
         }
       ]
     },
@@ -4630,7 +5140,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 75,
+          "line": 73,
           "column": 5
         }
       ]
@@ -4671,7 +5181,7 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 175,
+          "line": 183,
           "column": 20
         }
       ]
@@ -4697,7 +5207,7 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 269,
+          "line": 355,
           "column": 18
         }
       ]
@@ -4709,8 +5219,20 @@
       "refs": [
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 64,
+          "line": 65,
           "column": 56
+        }
+      ]
+    },
+    "70dd578a521ad782": {
+      "source": "Unable to open Cursor Agents Window",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 236,
+          "column": 52
         }
       ]
     },
@@ -4735,7 +5257,7 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 182,
+          "line": 190,
           "column": 20
         }
       ]
@@ -4747,12 +5269,12 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 258,
+          "line": 344,
           "column": 20
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 261,
+          "line": 347,
           "column": 24
         }
       ]
@@ -4764,12 +5286,12 @@
       "refs": [
         {
           "file": "shared/store/appStore.ts",
-          "line": 306,
+          "line": 307,
           "column": 23
         },
         {
           "file": "shared/store/appStore.ts",
-          "line": 313,
+          "line": 314,
           "column": 25
         }
       ]
@@ -4783,7 +5305,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 96,
+          "line": 94,
           "column": 5
         }
       ]
@@ -4837,23 +5359,28 @@
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 340,
+          "line": 342,
           "column": 21
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 540,
+          "line": 544,
           "column": 26
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 584,
+          "line": 588,
           "column": 42
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 210,
+          "line": 218,
           "column": 148
+        },
+        {
+          "file": "features/settings/sections/NetworkSection.tsx",
+          "line": 251,
+          "column": 14
         }
       ]
     },
@@ -4864,7 +5391,7 @@
       "refs": [
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 134,
+          "line": 150,
           "column": 25
         }
       ]
@@ -4955,7 +5482,7 @@
       "refs": [
         {
           "file": "features/calls/CallSidePanel.tsx",
-          "line": 74,
+          "line": 75,
           "column": 18
         }
       ]
@@ -5056,12 +5583,12 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 133,
+          "line": 141,
           "column": 20
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 420,
+          "line": 422,
           "column": 17
         }
       ]
@@ -5128,7 +5655,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 694,
+          "line": 761,
           "column": 43
         }
       ]
@@ -5140,17 +5667,17 @@
       "refs": [
         {
           "file": "features/calls/CallSidePanel.tsx",
-          "line": 67,
+          "line": 68,
           "column": 30
         },
         {
           "file": "features/calls/CallSidePanel.tsx",
-          "line": 68,
+          "line": 69,
           "column": 61
         },
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 103,
+          "line": 110,
           "column": 89
         },
         {
@@ -5172,7 +5699,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 69,
+          "line": 70,
           "column": 32
         },
         {
@@ -5194,12 +5721,12 @@
         },
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 145,
+          "line": 173,
           "column": 18
         },
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 151,
+          "line": 179,
           "column": 16
         }
       ]
@@ -5223,17 +5750,17 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 117,
+          "line": 125,
           "column": 20
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 290,
+          "line": 292,
           "column": 24
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 298,
+          "line": 300,
           "column": 24
         }
       ]
@@ -5296,7 +5823,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 52,
+          "line": 53,
           "column": 47
         }
       ]
@@ -5308,7 +5835,7 @@
       "refs": [
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 121,
+          "line": 124,
           "column": 53
         }
       ]
@@ -5337,6 +5864,18 @@
         }
       ]
     },
+    "83fcf89dc7c2d5a9": {
+      "source": "Pairing QR code",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 455,
+          "column": 61
+        }
+      ]
+    },
     "848cf08625ad9385": {
       "source": "Proxy mode",
       "kind": "text",
@@ -5344,17 +5883,17 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 183,
+          "line": 191,
           "column": 20
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 184,
+          "line": 192,
           "column": 62
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 207,
+          "line": 215,
           "column": 46
         }
       ]
@@ -5400,6 +5939,18 @@
         }
       ]
     },
+    "851e83e28ce9910b": {
+      "source": "Expose the External API over a free Cloudflare Quick Tunnel. Automatically sets up cloudflared and returns a public HTTPS link protected by your API key.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/NetworkSection.tsx",
+          "line": 362,
+          "column": 21
+        }
+      ]
+    },
     "85a39ab345d672ff": {
       "source": "Yes",
       "kind": "text",
@@ -5407,12 +5958,12 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 31,
+          "line": 39,
           "column": 52
         },
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 49,
+          "line": 58,
           "column": 45
         },
         {
@@ -5422,7 +5973,7 @@
         },
         {
           "file": "features/calls/CallSidePanel.tsx",
-          "line": 56,
+          "line": 57,
           "column": 45
         }
       ]
@@ -5453,17 +6004,17 @@
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 47,
+          "line": 55,
           "column": 46
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 98,
+          "line": 106,
           "column": 20
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 112,
+          "line": 120,
           "column": 54
         }
       ]
@@ -5480,7 +6031,7 @@
         },
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 146,
+          "line": 174,
           "column": 17
         }
       ]
@@ -5567,6 +6118,18 @@
         }
       ]
     },
+    "87e6d00bbf53ec5a": {
+      "source": "Revoke",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 582,
+          "column": 32
+        }
+      ]
+    },
     "87ea074988aa5566": {
       "source": "Refusal fallback saved",
       "kind": "text",
@@ -5610,8 +6173,20 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 264,
+          "line": 350,
           "column": 45
+        }
+      ]
+    },
+    "892469dde820aeb7": {
+      "source": "Connection & relay settings",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 313,
+          "column": 24
         }
       ]
     },
@@ -5711,7 +6286,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 140,
+          "line": 138,
           "column": 40
         }
       ]
@@ -5723,7 +6298,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 599,
+          "line": 603,
           "column": 19
         }
       ]
@@ -5757,6 +6332,18 @@
         }
       ]
     },
+    "8abcb214523477f4": {
+      "source": "Average generation speed across completed calls with output in the selected range, excluding time to first response.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/overview/metrics/OverviewMetrics.tsx",
+          "line": 105,
+          "column": 5
+        }
+      ]
+    },
     "8adc5ef2db289d49": {
       "source": "(est.)",
       "kind": "text",
@@ -5764,18 +6351,33 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 11,
+          "line": 13,
           "column": 47
         },
         {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 19,
+          "column": 45
+        },
+        {
           "file": "features/calls/CallSidePanel.tsx",
-          "line": 94,
+          "line": 95,
           "column": 62
         },
         {
+          "file": "features/calls/CallSidePanel.tsx",
+          "line": 102,
+          "column": 45
+        },
+        {
           "file": "features/calls/CallsTable.tsx",
-          "line": 123,
+          "line": 141,
           "column": 139
+        },
+        {
+          "file": "features/calls/CallsTable.tsx",
+          "line": 144,
+          "column": 103
         }
       ]
     },
@@ -5786,13 +6388,25 @@
       "refs": [
         {
           "file": "shell/WindowControls.tsx",
-          "line": 62,
+          "line": 63,
           "column": 19
         },
         {
           "file": "shell/WindowControls.tsx",
-          "line": 63,
+          "line": 64,
           "column": 14
+        }
+      ]
+    },
+    "8bafa807f95887df": {
+      "source": "No paired phones yet. Scan the QR code from your phone to connect.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 594,
+          "column": 16
         }
       ]
     },
@@ -5818,6 +6432,18 @@
         }
       ]
     },
+    "8c147b5f2a0e4c6f": {
+      "source": "Opening Cursor Agents Window...",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 234,
+          "column": 17
+        }
+      ]
+    },
     "8c43d9f62c17a9dc": {
       "source": "Default layout",
       "kind": "text",
@@ -5837,7 +6463,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 573,
+          "line": 577,
           "column": 21
         }
       ]
@@ -5959,7 +6585,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 246,
+          "line": 249,
           "column": 25
         }
       ]
@@ -6040,12 +6666,12 @@
         },
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 157,
+          "line": 185,
           "column": 18
         },
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 163,
+          "line": 191,
           "column": 16
         }
       ]
@@ -6071,7 +6697,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 94,
+          "line": 92,
           "column": 5
         }
       ]
@@ -6112,7 +6738,7 @@
         },
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 32,
+          "line": 40,
           "column": 6
         },
         {
@@ -6122,12 +6748,12 @@
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 69,
+          "line": 70,
           "column": 18
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 297,
+          "line": 300,
           "column": 57
         },
         {
@@ -6141,13 +6767,18 @@
           "column": 18
         },
         {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 533,
+          "column": 24
+        },
+        {
           "file": "features/devin/DevinPage.tsx",
           "line": 22,
           "column": 18
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 444,
+          "line": 446,
           "column": 18
         }
       ]
@@ -6183,7 +6814,7 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 210,
+          "line": 218,
           "column": 133
         }
       ]
@@ -6197,6 +6828,18 @@
           "file": "features/cursor/RemoteSshHelp.tsx",
           "line": 45,
           "column": 11
+        }
+      ]
+    },
+    "93264c03f658ad0d": {
+      "source": "Enable Phone Remote Control to start the LAN server and generate a pairing QR code.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 514,
+          "column": 18
         }
       ]
     },
@@ -6221,6 +6864,18 @@
           "file": "features/providers/ComboDetail.tsx",
           "line": 71,
           "column": 34
+        }
+      ]
+    },
+    "942087cc2d41e013": {
+      "source": "Retry",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/NetworkSection.tsx",
+          "line": 383,
+          "column": 20
         }
       ]
     },
@@ -6289,6 +6944,18 @@
         }
       ]
     },
+    "95b4fbb178c2b1ab": {
+      "source": "Unable to approve device",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 220,
+          "column": 53
+        }
+      ]
+    },
     "96156b91de77abc7": {
       "source": "Google Nano Banana (Antigravity)",
       "kind": "text",
@@ -6296,12 +6963,12 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 542,
+          "line": 546,
           "column": 34
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 583,
+          "line": 587,
           "column": 50
         }
       ]
@@ -6351,7 +7018,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 92,
+          "line": 90,
           "column": 5
         }
       ]
@@ -6387,7 +7054,7 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 202,
+          "line": 210,
           "column": 169
         }
       ]
@@ -6399,12 +7066,12 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 65,
+          "line": 74,
           "column": 33
         },
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 68,
+          "line": 77,
           "column": 32
         }
       ]
@@ -6421,6 +7088,18 @@
         }
       ]
     },
+    "98b08156ceccc5c1": {
+      "source": "Hide the window to the system tray when minimized so Keybridge keeps running in the background.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/GeneralSection.tsx",
+          "line": 162,
+          "column": 17
+        }
+      ]
+    },
     "991d5fc9b9522dd3": {
       "source": "Protocol type",
       "kind": "text",
@@ -6428,7 +7107,7 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 26,
+          "line": 34,
           "column": 6
         },
         {
@@ -6482,7 +7161,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 338,
+          "line": 340,
           "column": 27
         }
       ]
@@ -6506,12 +7185,12 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 87,
+          "line": 89,
           "column": 35
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 115,
+          "line": 117,
           "column": 41
         }
       ]
@@ -6523,7 +7202,7 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 125,
+          "line": 133,
           "column": 20
         },
         {
@@ -6554,7 +7233,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 84,
+          "line": 82,
           "column": 5
         }
       ]
@@ -6578,7 +7257,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 431,
+          "line": 433,
           "column": 18
         }
       ]
@@ -6662,7 +7341,7 @@
       "refs": [
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 142,
+          "line": 158,
           "column": 30
         }
       ]
@@ -6696,7 +7375,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 94,
+          "line": 101,
           "column": 21
         }
       ]
@@ -6737,7 +7416,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 85,
+          "line": 83,
           "column": 5
         }
       ]
@@ -6749,12 +7428,12 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 541,
+          "line": 545,
           "column": 28
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 582,
+          "line": 586,
           "column": 44
         }
       ]
@@ -6768,6 +7447,30 @@
           "file": "features/cursor/RemoteSshHelp.tsx",
           "line": 31,
           "column": 14
+        }
+      ]
+    },
+    "a0d8f3e7514bfd7e": {
+      "source": "Connected Cursor desktops",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 395,
+          "column": 24
+        }
+      ]
+    },
+    "a1794783aab72d20": {
+      "source": "Offline",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 416,
+          "column": 62
         }
       ]
     },
@@ -6802,7 +7505,7 @@
       "refs": [
         {
           "file": "features/calls/CallsTable.tsx",
-          "line": 68,
+          "line": 82,
           "column": 3
         }
       ]
@@ -6865,7 +7568,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 129,
+          "line": 127,
           "column": 40
         }
       ]
@@ -6945,7 +7648,7 @@
       "refs": [
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 31,
+          "line": 32,
           "column": 30
         }
       ]
@@ -6969,12 +7672,12 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 167,
+          "line": 174,
           "column": 31
         },
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 170,
+          "line": 177,
           "column": 18
         }
       ]
@@ -7036,7 +7739,7 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 193,
+          "line": 201,
           "column": 59
         }
       ]
@@ -7084,6 +7787,18 @@
         }
       ]
     },
+    "a9285287c06d8e7d": {
+      "source": "Regenerate code",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 449,
+          "column": 49
+        }
+      ]
+    },
     "a97f4fbfe27b2885": {
       "source": "Auto (Codex or Antigravity)",
       "kind": "text",
@@ -7091,12 +7806,12 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 543,
+          "line": 547,
           "column": 23
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 581,
+          "line": 585,
           "column": 43
         }
       ]
@@ -7120,12 +7835,12 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 62,
+          "line": 71,
           "column": 14
         },
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 62,
+          "line": 71,
           "column": 60
         }
       ]
@@ -7142,12 +7857,12 @@
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 70,
+          "line": 71,
           "column": 75
         },
         {
           "file": "features/overview/OverviewPage.tsx",
-          "line": 79,
+          "line": 69,
           "column": 113
         }
       ]
@@ -7159,7 +7874,7 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 52,
+          "line": 60,
           "column": 17
         }
       ]
@@ -7176,12 +7891,12 @@
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 70,
+          "line": 71,
           "column": 50
         },
         {
           "file": "features/overview/OverviewPage.tsx",
-          "line": 79,
+          "line": 69,
           "column": 88
         }
       ]
@@ -7217,13 +7932,25 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 142,
+          "line": 150,
           "column": 20
         },
         {
           "file": "features/settings/sections/UsageDataSection.tsx",
           "line": 34,
           "column": 12
+        }
+      ]
+    },
+    "ab604a360777735f": {
+      "source": "Reject",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 572,
+          "column": 34
         }
       ]
     },
@@ -7234,8 +7961,37 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 171,
+          "line": 178,
           "column": 16
+        }
+      ]
+    },
+    "ab8c3af14fb614b6": {
+      "source": "Minimize to tray",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/GeneralSection.tsx",
+          "line": 161,
+          "column": 18
+        },
+        {
+          "file": "features/settings/sections/GeneralSection.tsx",
+          "line": 167,
+          "column": 16
+        }
+      ]
+    },
+    "abd251162564b114": {
+      "source": "Device approved",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 219,
+          "column": 21
         }
       ]
     },
@@ -7270,7 +8026,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 453,
+          "line": 455,
           "column": 18
         }
       ]
@@ -7294,7 +8050,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 103,
+          "line": 110,
           "column": 115
         }
       ]
@@ -7335,7 +8091,7 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 21,
+          "line": 29,
           "column": 6
         },
         {
@@ -7345,7 +8101,7 @@
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 69,
+          "line": 70,
           "column": 47
         }
       ]
@@ -7362,6 +8118,30 @@
         }
       ]
     },
+    "aea144b3821e91bf": {
+      "source": "Unable to save remote control settings",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 166,
+          "column": 50
+        }
+      ]
+    },
+    "aea4a04a80426ed8": {
+      "source": "Rejected",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 90,
+          "column": 29
+        }
+      ]
+    },
     "aeed4d26bb5f0c31": {
       "source": "Starting",
       "kind": "text",
@@ -7369,7 +8149,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 337,
+          "line": 339,
           "column": 29
         }
       ]
@@ -7398,6 +8178,35 @@
         }
       ]
     },
+    "b0ccc38ba507b50b": {
+      "source": "Local Cursor Relay",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 318,
+          "column": 26
+        },
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 324,
+          "column": 24
+        }
+      ]
+    },
+    "b19bb6f44869b5dc": {
+      "source": "Opening...",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 433,
+          "column": 46
+        }
+      ]
+    },
     "b1a3261714214cd7": {
       "source": "Applies to every model in this group and is used as the badge label in Cursor's model picker; clear it to fall back to the server domain.",
       "kind": "text",
@@ -7417,7 +8226,7 @@
       "refs": [
         {
           "file": "features/calls/CallsTable.tsx",
-          "line": 69,
+          "line": 83,
           "column": 3
         },
         {
@@ -7498,7 +8307,7 @@
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 99,
+          "line": 107,
           "column": 19
         }
       ]
@@ -7510,7 +8319,7 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 67,
+          "line": 76,
           "column": 39
         }
       ]
@@ -7626,7 +8435,7 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 213,
+          "line": 221,
           "column": 129
         }
       ]
@@ -7643,7 +8452,7 @@
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 318,
+          "line": 321,
           "column": 31
         },
         {
@@ -7653,7 +8462,7 @@
         },
         {
           "file": "features/overview/OverviewPage.tsx",
-          "line": 79,
+          "line": 69,
           "column": 33
         },
         {
@@ -7783,7 +8592,7 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 117,
+          "line": 125,
           "column": 12
         }
       ]
@@ -7812,6 +8621,18 @@
         }
       ]
     },
+    "bb33a7f41817b38d": {
+      "source": "Pending approval",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 88,
+          "column": 28
+        }
+      ]
+    },
     "bb7655f7d18a0e00": {
       "source": "Search by model or provider",
       "kind": "text",
@@ -7826,6 +8647,20 @@
           "file": "features/settings/sections/RefusalFallbackGroup.tsx",
           "line": 374,
           "column": 29
+        }
+      ]
+    },
+    "bbb964d946a6e5a7": {
+      "source": "Downloading cloudflared ({downloaded})",
+      "kind": "template",
+      "placeholders": [
+        "downloaded"
+      ],
+      "refs": [
+        {
+          "file": "features/settings/sections/NetworkSection.tsx",
+          "line": 241,
+          "column": 11
         }
       ]
     },
@@ -7887,9 +8722,34 @@
       "placeholders": [],
       "refs": [
         {
+          "file": "features/calls/CallDetails.tsx",
+          "line": 18,
+          "column": 26
+        },
+        {
+          "file": "features/calls/CallSidePanel.tsx",
+          "line": 101,
+          "column": 26
+        },
+        {
+          "file": "features/calls/CallsTable.tsx",
+          "line": 143,
+          "column": 63
+        },
+        {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 142,
-          "column": 174
+          "line": 140,
+          "column": 117
+        },
+        {
+          "file": "features/overview/metrics/OverviewMetrics.tsx",
+          "line": 140,
+          "column": 230
+        },
+        {
+          "file": "features/overview/models/ModelBreakdown.tsx",
+          "line": 47,
+          "column": 101
         }
       ]
     },
@@ -7965,7 +8825,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 598,
+          "line": 602,
           "column": 19
         }
       ]
@@ -7977,7 +8837,7 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 38,
+          "line": 46,
           "column": 34
         }
       ]
@@ -8045,7 +8905,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 86,
+          "line": 87,
           "column": 127
         }
       ]
@@ -8062,6 +8922,23 @@
         }
       ]
     },
+    "c49496ba9c7fefa0": {
+      "source": "Control Cursor agents from your phone on LAN or Tailscale. Starts an opt-in remote listener and activates Cursor's Remote Control features.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 306,
+          "column": 12
+        },
+        {
+          "file": "features/settings/sections.ts",
+          "line": 109,
+          "column": 20
+        }
+      ]
+    },
     "c5cfb642ded824ec": {
       "source": "Estimated value",
       "kind": "text",
@@ -8069,8 +8946,23 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 122,
+          "line": 120,
           "column": 40
+        }
+      ]
+    },
+    "c5ea84377bc6fe0d": {
+      "source": "Downloading cloudflared ({downloaded} / {total})",
+      "kind": "template",
+      "placeholders": [
+        "downloaded",
+        "total"
+      ],
+      "refs": [
+        {
+          "file": "features/settings/sections/NetworkSection.tsx",
+          "line": 237,
+          "column": 11
         }
       ]
     },
@@ -8161,7 +9053,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 104,
+          "line": 111,
           "column": 47
         }
       ]
@@ -8173,12 +9065,12 @@
       "refs": [
         {
           "file": "features/overview/OverviewPage.tsx",
-          "line": 260,
+          "line": 249,
           "column": 30
         },
         {
           "file": "features/overview/OverviewPage.tsx",
-          "line": 261,
+          "line": 250,
           "column": 61
         }
       ]
@@ -8195,7 +9087,7 @@
         },
         {
           "file": "features/calls/CallSidePanel.tsx",
-          "line": 61,
+          "line": 62,
           "column": 54
         }
       ]
@@ -8227,12 +9119,12 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 61,
+          "line": 70,
           "column": 14
         },
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 61,
+          "line": 70,
           "column": 63
         }
       ]
@@ -8261,12 +9153,12 @@
         },
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 169,
+          "line": 197,
           "column": 18
         },
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 175,
+          "line": 203,
           "column": 16
         }
       ]
@@ -8295,7 +9187,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 236,
+          "line": 239,
           "column": 11
         }
       ]
@@ -8312,13 +9204,25 @@
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 70,
+          "line": 71,
           "column": 26
         },
         {
           "file": "features/overview/OverviewPage.tsx",
-          "line": 79,
+          "line": 69,
           "column": 64
+        }
+      ]
+    },
+    "ce92aa06398ad242": {
+      "source": "Scan with your phone camera to pair",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 457,
+          "column": 73
         }
       ]
     },
@@ -8334,17 +9238,17 @@
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 46,
+          "line": 54,
           "column": 42
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 85,
+          "line": 93,
           "column": 20
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 111,
+          "line": 119,
           "column": 54
         }
       ]
@@ -8414,7 +9318,7 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 158,
+          "line": 166,
           "column": 20
         }
       ]
@@ -8426,7 +9330,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 339,
+          "line": 341,
           "column": 34
         }
       ]
@@ -8516,7 +9420,7 @@
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 259,
+          "line": 345,
           "column": 19
         }
       ]
@@ -8533,6 +9437,28 @@
         }
       ]
     },
+    "d284f96b9b204d62": {
+      "source": "Phone Remote Control",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 269,
+          "column": 61
+        },
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 273,
+          "column": 20
+        },
+        {
+          "file": "features/settings/sections.ts",
+          "line": 108,
+          "column": 14
+        }
+      ]
+    },
     "d29afbd9fa8aab31": {
       "source": "Disable local Cursor integration",
       "kind": "text",
@@ -8540,7 +9466,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 31,
+          "line": 32,
           "column": 43
         }
       ]
@@ -8559,6 +9485,18 @@
           "file": "features/providers/ModelEditor.tsx",
           "line": 159,
           "column": 61
+        }
+      ]
+    },
+    "d2e6938a48a0d0b3": {
+      "source": "Enable Phone Remote Control",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 292,
+          "column": 20
         }
       ]
     },
@@ -8593,7 +9531,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 250,
+          "line": 253,
           "column": 34
         }
       ]
@@ -8629,7 +9567,7 @@
       "refs": [
         {
           "file": "features/overview/OverviewPage.tsx",
-          "line": 266,
+          "line": 255,
           "column": 25
         },
         {
@@ -8651,7 +9589,7 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 141,
+          "line": 149,
           "column": 14
         },
         {
@@ -8745,6 +9683,18 @@
         }
       ]
     },
+    "d70b9e24bca26b40": {
+      "source": "Created",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 534,
+          "column": 24
+        }
+      ]
+    },
     "d7a25c73f9482c7b": {
       "source": "Speed {speed} tokens/s - first token {firstText} ms - total {duration} ms - output {tokens} tokens{estimated} - response: {output}",
       "kind": "template",
@@ -8764,6 +9714,18 @@
         }
       ]
     },
+    "d7cc613782e1f4e2": {
+      "source": "Trust phones that scan a fresh pairing QR code immediately instead of asking in Cursor Desktop.",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 332,
+          "column": 25
+        }
+      ]
+    },
     "d8d36f868e2d1790": {
       "source": "Open a terminal from the desktop app to install the CA",
       "kind": "text",
@@ -8771,7 +9733,7 @@
       "refs": [
         {
           "file": "shared/api.ts",
-          "line": 689,
+          "line": 756,
           "column": 43
         }
       ]
@@ -8783,8 +9745,20 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 113,
+          "line": 111,
           "column": 50
+        }
+      ]
+    },
+    "da912ae3375e91c5": {
+      "source": "Public Base URL",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/NetworkSection.tsx",
+          "line": 391,
+          "column": 22
         }
       ]
     },
@@ -8797,7 +9771,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 74,
+          "line": 72,
           "column": 5
         }
       ]
@@ -8835,12 +9809,12 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 188,
+          "line": 196,
           "column": 22
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 209,
+          "line": 217,
           "column": 48
         }
       ]
@@ -8857,44 +9831,61 @@
         }
       ]
     },
+    "dbf362d4f210c780": {
+      "source": "Copy link",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 507,
+          "column": 30
+        }
+      ]
+    },
     "dc85af8f2b1d0d67": {
       "source": "Saving...",
       "kind": "text",
       "placeholders": [],
       "refs": [
         {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 389,
+          "column": 29
+        },
+        {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 94,
+          "line": 96,
           "column": 102
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 270,
+          "line": 272,
           "column": 24
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 411,
+          "line": 413,
           "column": 106
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 551,
+          "line": 555,
           "column": 19
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 76,
+          "line": 84,
           "column": 102
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 171,
+          "line": 179,
           "column": 102
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 253,
+          "line": 339,
           "column": 15
         },
         {
@@ -8928,7 +9919,7 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 174,
+          "line": 182,
           "column": 14
         },
         {
@@ -8974,7 +9965,7 @@
       "refs": [
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 108,
+          "line": 111,
           "column": 56
         }
       ]
@@ -8991,12 +9982,12 @@
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 70,
+          "line": 71,
           "column": 7
         },
         {
           "file": "features/overview/OverviewPage.tsx",
-          "line": 79,
+          "line": 69,
           "column": 45
         }
       ]
@@ -9015,6 +10006,18 @@
           "file": "features/providers/ProviderResourceList.tsx",
           "line": 43,
           "column": 68
+        }
+      ]
+    },
+    "de9ded51ce8b259f": {
+      "source": "Pairing link copied",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 205,
+          "column": 15
         }
       ]
     },
@@ -9068,6 +10071,18 @@
         }
       ]
     },
+    "e064d4d4dc5a9797": {
+      "source": "Device rejected",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 225,
+          "column": 21
+        }
+      ]
+    },
     "e0beec38b8847ca5": {
       "source": "Get key",
       "kind": "text",
@@ -9099,7 +10114,7 @@
       "refs": [
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 134,
+          "line": 150,
           "column": 48
         }
       ]
@@ -9137,8 +10152,20 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 87,
+          "line": 85,
           "column": 5
+        }
+      ]
+    },
+    "e21f935f11d7e966": {
+      "source": "Copy",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/settings/sections/NetworkSection.tsx",
+          "line": 395,
+          "column": 22
         }
       ]
     },
@@ -9183,7 +10210,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 72,
+          "line": 74,
           "column": 77
         }
       ]
@@ -9280,25 +10307,13 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 197,
+          "line": 205,
           "column": 24
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 212,
+          "line": 220,
           "column": 50
-        }
-      ]
-    },
-    "e45d6755c0310638": {
-      "source": "Average output tokens per second over the selected range.",
-      "kind": "text",
-      "placeholders": [],
-      "refs": [
-        {
-          "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 107,
-          "column": 5
         }
       ]
     },
@@ -9335,7 +10350,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 31,
+          "line": 32,
           "column": 83
         }
       ]
@@ -9381,12 +10396,12 @@
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 71,
+          "line": 72,
           "column": 7
         },
         {
           "file": "features/overview/OverviewPage.tsx",
-          "line": 79,
+          "line": 69,
           "column": 133
         }
       ]
@@ -9427,12 +10442,12 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 201,
+          "line": 209,
           "column": 24
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 213,
+          "line": 221,
           "column": 50
         }
       ]
@@ -9510,7 +10525,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 237,
+          "line": 240,
           "column": 11
         }
       ]
@@ -9524,7 +10539,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 97,
+          "line": 95,
           "column": 5
         }
       ]
@@ -9536,7 +10551,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 90,
+          "line": 88,
           "column": 5
         }
       ]
@@ -9548,7 +10563,7 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 103,
+          "line": 110,
           "column": 53
         }
       ]
@@ -9572,17 +10587,17 @@
       "refs": [
         {
           "file": "features/calls/CallDetails.tsx",
-          "line": 48,
+          "line": 57,
           "column": 6
         },
         {
           "file": "features/calls/CallSidePanel.tsx",
-          "line": 55,
+          "line": 56,
           "column": 6
         },
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 73,
+          "line": 74,
           "column": 47
         }
       ]
@@ -9596,7 +10611,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 93,
+          "line": 91,
           "column": 5
         }
       ]
@@ -9637,7 +10652,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 99,
+          "line": 97,
           "column": 5
         }
       ]
@@ -9697,12 +10712,12 @@
       "refs": [
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 177,
+          "line": 184,
           "column": 93
         },
         {
           "file": "features/cursor/CursorPage.tsx",
-          "line": 177,
+          "line": 184,
           "column": 122
         }
       ]
@@ -9714,7 +10729,7 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 70,
+          "line": 71,
           "column": 95
         }
       ]
@@ -9731,7 +10746,7 @@
         },
         {
           "file": "features/settings/sections/GeneralSection.tsx",
-          "line": 56,
+          "line": 57,
           "column": 30
         }
       ]
@@ -9750,6 +10765,18 @@
           "file": "features/overview/charts/DailyTokenUsageChart.tsx",
           "line": 173,
           "column": 15
+        }
+      ]
+    },
+    "f01b61f6372bcb28": {
+      "source": "Phone remote control settings saved",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 187,
+          "column": 21
         }
       ]
     },
@@ -9796,7 +10823,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 82,
+          "line": 80,
           "column": 5
         }
       ]
@@ -9844,12 +10871,12 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 617,
+          "line": 621,
           "column": 22
         },
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 627,
+          "line": 631,
           "column": 28
         }
       ]
@@ -9895,7 +10922,7 @@
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 179,
+          "line": 187,
           "column": 30
         }
       ]
@@ -9919,7 +10946,7 @@
       "refs": [
         {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 530,
+          "line": 534,
           "column": 15
         }
       ]
@@ -9931,13 +10958,30 @@
       "refs": [
         {
           "file": "features/calls/CallsPage.tsx",
-          "line": 247,
+          "line": 250,
           "column": 32
         },
         {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 258,
+          "column": 74
+        },
+        {
           "file": "features/settings/sections/CursorSection.tsx",
-          "line": 336,
+          "line": 338,
           "column": 28
+        }
+      ]
+    },
+    "f52b29bee011aae4": {
+      "source": "Open Cursor Agents Window",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 433,
+          "column": 64
         }
       ]
     },
@@ -9948,7 +10992,7 @@
       "refs": [
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 241,
+          "line": 299,
           "column": 15
         }
       ]
@@ -9962,6 +11006,30 @@
           "file": "features/cursor/CursorGates.tsx",
           "line": 40,
           "column": 119
+        }
+      ]
+    },
+    "f6f738d043929f59": {
+      "source": "Revoked",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 89,
+          "column": 28
+        }
+      ]
+    },
+    "f72c6a3382ada30b": {
+      "source": "Paired devices",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 523,
+          "column": 22
         }
       ]
     },
@@ -9994,7 +11062,7 @@
       "refs": [
         {
           "file": "features/settings/sections.ts",
-          "line": 150,
+          "line": 158,
           "column": 20
         },
         {
@@ -10071,7 +11139,7 @@
       "refs": [
         {
           "file": "features/overview/metrics/OverviewMetrics.tsx",
-          "line": 102,
+          "line": 100,
           "column": 5
         }
       ]
@@ -10100,7 +11168,7 @@
         },
         {
           "file": "features/settings/sections/NetworkSection.tsx",
-          "line": 252,
+          "line": 338,
           "column": 30
         }
       ]
@@ -10141,6 +11209,23 @@
         }
       ]
     },
+    "feec837bc0619b4e": {
+      "source": "Auto-approve QR pairing",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 331,
+          "column": 26
+        },
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 337,
+          "column": 24
+        }
+      ]
+    },
     "fefe7f33d18de63f": {
       "source": "Missing model",
       "kind": "text",
@@ -10162,6 +11247,18 @@
           "file": "features/providers/ComboDetail.tsx",
           "line": 80,
           "column": 70
+        }
+      ]
+    },
+    "ff8059dc6752afdd": {
+      "source": "Actions",
+      "kind": "text",
+      "placeholders": [],
+      "refs": [
+        {
+          "file": "features/cursor/PhoneRemotePanel.tsx",
+          "line": 536,
+          "column": 35
         }
       ]
     },

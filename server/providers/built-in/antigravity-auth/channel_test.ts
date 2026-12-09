@@ -475,6 +475,7 @@ Deno.test("thoughtsTokenCount maps to reasoningTokens in usage event", async () 
   const usageEvent = events.find((e) => e.type === "usage");
   assert(usageEvent?.type === "usage");
   assertEquals(usageEvent.usage.reasoningTokens, 120);
+  assertEquals(usageEvent.usage.outputTokens, 125);
 });
 
 Deno.test("queryAccountQuota reads 5h and weekly buckets from retrieveUserQuotaSummary", async () => {
@@ -545,12 +546,34 @@ Deno.test("tier siblings collapse into one model whose Effort picks the tier", (
   assert(!ids.some((id) => /^gemini-.*-(low|medium|high)$/.test(id)), `tiered IDs leaked: ${ids}`);
   const carbon = models.find((model) => model.id === "gemini-4-carbon");
   assertEquals(carbon?.displayName, "Gemini 4 Carbon");
-  assertEquals(carbon?.options, { efforts: ["low", "medium", "high"], fast: true });
+  assertEquals(carbon?.options, { efforts: ["low", "medium", "high"], defaultEffort: "medium", fast: true });
   assertEquals(carbon?.privateData, { tiers: ["low", "medium", "high"] });
   const flash = models.find((model) => model.id === "gemini-3.8-flash");
-  assertEquals(flash?.options, { efforts: ["low", "medium", "high"] });
+  assertEquals(flash?.options, { efforts: ["low", "medium", "high"], defaultEffort: "low" });
   assert(ids.includes("gemini-4-argon"));
   assertEquals(models.find((model) => model.id === "gemini-2.5-pro")?.options, undefined);
+});
+
+Deno.test("Gemini tool calls include execution efficiency guidance and Gemini 2.5 bounds thinkingBudget", async () => {
+  const withTools = await captureCall("gemini-4-neon", {
+    tools: [{ name: "Read", description: "Read file", parameters: { type: "object" } }],
+  });
+  const sysText = String(
+    ((withTools.body.request.systemInstruction as { parts?: Array<{ text?: string }> })?.parts?.[0]?.text) ?? "",
+  );
+  assert(sysText.includes("<execution_efficiency>"), "expected execution efficiency guidance for Gemini tool runs");
+
+  const withoutTools = await captureCall("gemini-4-neon", { tools: [] });
+  const plainSysText = String(
+    ((withoutTools.body.request.systemInstruction as { parts?: Array<{ text?: string }> })?.parts?.[0]?.text) ?? "",
+  );
+  assert(!plainSysText.includes("<execution_efficiency>"), "non-tool call should not add execution guidance");
+
+  const gemini25 = await captureCall("gemini-2.5-pro", {
+    reasoning: { enabled: true, effort: "low" },
+  });
+  const gen25 = gemini25.body.request.generationConfig as Record<string, unknown>;
+  assertEquals(gen25.thinkingConfig, { includeThoughts: true, thinkingBudget: 1024 });
 });
 
 Deno.test("isQuotaError identifies rate limits and quota exhaustion", () => {
@@ -1503,7 +1526,7 @@ Deno.test("Antigravity generateImage calls CloudCode image_gen for Nano Banana w
   assertEquals(captured.length, 1);
   assert(captured[0].url.endsWith("/v1internal:generateContent"));
   assert(captured[0].ua.includes("antigravity/hub/2.38.0"));
-  assertEquals(captured[0].body.model, "gemini-nano-banana-2.1");
+  assertEquals(captured[0].body.model, "gemini-nano-banana-3");
   assertEquals(captured[0].body.requestType, "image_gen");
   assertEquals(captured[0].body.project, "proj-img");
   const inner = captured[0].body.request as Record<string, unknown>;
@@ -1517,11 +1540,69 @@ Deno.test("Antigravity generateImage calls CloudCode image_gen for Nano Banana w
     { text: "retro futuristic neon banana poster" },
   ]);
   assert(result.status === "completed");
-  assertEquals(result.model, "gemini-nano-banana-2.1");
+  assertEquals(result.model, "gemini-nano-banana-3");
   assertEquals(result.images, [{
     mediaType: "image/png",
     dataBase64: "iVBORw0KGgo=",
     revisedPrompt: "Generated poster",
   }]);
+});
+
+Deno.test("Antigravity generateImage falls back from Nano Banana 3 to 2.1 when unavailable", async () => {
+  const modelsRequested: string[] = [];
+  const result = await antigravityChannel.generateImage!(
+    {
+      resource: snapshot({
+        accessToken: "mock-token",
+        refreshToken: null,
+        projectId: "proj-img",
+        displayName: "user@example.com",
+        quota: null,
+      }),
+      request: {
+        prompt: "studio product shot of a ceramic mug",
+        model: "gemini-nano-banana-3",
+        aspectRatio: "1:1",
+        size: null,
+        quality: null,
+        background: null,
+        n: 1,
+        referenceImages: [],
+      },
+    },
+    context({
+      fetch: (_url, init) => {
+        const body = JSON.parse(init?.body ?? "{}") as Record<string, unknown>;
+        const model = String(body.model ?? "");
+        modelsRequested.push(model);
+        if (model === "gemini-nano-banana-3") {
+          return {
+            status: 404,
+            headers: {},
+            body: JSON.stringify({ error: { message: "Model not found" } }),
+          };
+        }
+        return {
+          status: 200,
+          headers: {},
+          body: JSON.stringify({
+            response: {
+              candidates: [{
+                content: {
+                  parts: [{ inlineData: { mimeType: "image/png", data: "FALLBACKIMG" } }],
+                },
+              }],
+            },
+          }),
+        };
+      },
+    }),
+  );
+
+  assert(modelsRequested.includes("gemini-nano-banana-3"));
+  assertEquals(modelsRequested[modelsRequested.length - 1], "gemini-nano-banana-2.1");
+  assert(result.status === "completed");
+  assertEquals(result.model, "gemini-nano-banana-2.1");
+  assertEquals(result.images, [{ mediaType: "image/png", dataBase64: "FALLBACKIMG" }]);
 });
 

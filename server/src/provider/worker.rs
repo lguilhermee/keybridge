@@ -24,7 +24,7 @@ use super::{
     definition::{file_url, ProviderDefinitionLoader},
     protocol::{HostMessage, WorkerMessage},
 };
-use crate::{protocol::CallRecorder, store::Store, Error, Result};
+use crate::{protocol::CallRecorder, Error, Result};
 
 const INVOCATION_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const MAX_NETWORK_RESPONSE_BYTES: u64 = 32 * 1024 * 1024;
@@ -38,7 +38,7 @@ pub enum WorkerStreamItem {
 }
 
 type Pending = Arc<Mutex<HashMap<String, mpsc::UnboundedSender<WorkerStreamItem>>>>;
-type StreamLines = Arc<Mutex<mpsc::Receiver<Result<String>>>>;
+type ActiveStreams = Arc<Mutex<HashMap<String, CancellationToken>>>;
 
 #[derive(Clone)]
 pub struct ProviderWorker {
@@ -141,10 +141,10 @@ struct HostContext {
     provider_id: String,
     network_hosts: Arc<HashSet<String>>,
     emulated_hosts: Arc<HashSet<String>>,
-    store: Store,
     headroom: crate::headroom::HeadroomRuntime,
+    clients: crate::network::NetworkClients,
     invocations: Arc<Mutex<HashMap<String, Arc<InvocationState>>>>,
-    streams: Arc<Mutex<HashMap<String, StreamLines>>>,
+    streams: ActiveStreams,
 }
 
 impl ProviderWorker {
@@ -152,8 +152,8 @@ impl ProviderWorker {
         provider: &ProviderEntry,
         executable: PathBuf,
         loader: ProviderDefinitionLoader,
-        store: Store,
         headroom: crate::headroom::HeadroomRuntime,
+        clients: crate::network::NetworkClients,
     ) -> Self {
         let provider_id = provider.manifest.id.clone();
         Self {
@@ -178,8 +178,8 @@ impl ProviderWorker {
                             .map(|host| host.to_ascii_lowercase())
                             .collect(),
                     ),
-                    store,
                     headroom,
+                    clients,
                     invocations: Arc::new(Mutex::new(HashMap::new())),
                     streams: Arc::new(Mutex::new(HashMap::new())),
                 },
@@ -427,30 +427,8 @@ fn spawn_stdout_reader(
                     let host = host.clone();
                     let stdin = stdin.clone();
                     tokio::spawn(async move {
-                        let result = host.call(&request_id, &method, params).await;
-                        match result {
-                            Ok(result) => {
-                                let _ = write_message(
-                                    &stdin,
-                                    &HostMessage::HostResult {
-                                        id: &id,
-                                        result: &result,
-                                    },
-                                )
-                                .await;
-                            }
-                            Err(error) => {
-                                let text = error.to_string();
-                                let _ = write_message(
-                                    &stdin,
-                                    &HostMessage::HostError {
-                                        id: &id,
-                                        error: &text,
-                                    },
-                                )
-                                .await;
-                            }
-                        }
+                        host.dispatch_host_call(&id, &request_id, &method, params, &stdin)
+                            .await;
                     });
                 }
             }
@@ -554,26 +532,55 @@ fn network_request_body(params: &serde_json::Value) -> Result<Option<Vec<u8>>> {
 }
 
 impl HostContext {
-    async fn call(
+    async fn dispatch_host_call(
         &self,
+        id: &str,
         request_id: &str,
         method: &str,
         params: serde_json::Value,
-    ) -> Result<serde_json::Value> {
-        match method {
-            "network.fetch" => self.fetch(request_id, params).await,
-            "network.stream.open" => self.stream_open(request_id, params).await,
-            "network.stream.read" => self.stream_read(params).await,
-            "network.stream.close" => {
-                self.streams
-                    .lock()
-                    .await
-                    .remove(required_string(&params, "streamId")?);
-                Ok(serde_json::Value::Null)
+        stdin: &Arc<Mutex<ChildStdin>>,
+    ) {
+        if method == "network.stream.open" {
+            match self.stream_open(id, request_id, params, stdin).await {
+                Ok(()) => {}
+                Err(error) => {
+                    let text = error.to_string();
+                    let _ =
+                        write_message(stdin, &HostMessage::HostError { id, error: &text }).await;
+                }
             }
+            return;
+        }
+        let result = match method {
+            "network.fetch" => self.fetch(request_id, params).await,
+            "network.stream.close" => match required_string(&params, "streamId") {
+                Ok(stream_id) => {
+                    if let Some(cancel) = self.streams.lock().await.remove(stream_id) {
+                        cancel.cancel();
+                    }
+                    Ok(serde_json::Value::Null)
+                }
+                Err(error) => Err(error),
+            },
             _ => Err(Error::Protocol(format!(
                 "unsupported provider host method: {method}"
             ))),
+        };
+        match result {
+            Ok(result) => {
+                let _ = write_message(
+                    stdin,
+                    &HostMessage::HostResult {
+                        id,
+                        result: &result,
+                    },
+                )
+                .await;
+            }
+            Err(error) => {
+                let text = error.to_string();
+                let _ = write_message(stdin, &HostMessage::HostError { id, error: &text }).await;
+            }
         }
     }
 
@@ -635,6 +642,23 @@ impl HostContext {
             ),
             (body, _) => body,
         };
+        let recorder = invocation.as_ref().and_then(|state| state.claim_recorder());
+        if let Some(recorder) = &recorder {
+            if recorder.detailed() {
+                let (headers, body) = recorded_network_request(params)?;
+                recorder.request(headers, &body).await?;
+            } else {
+                recorder
+                    .request_bytes(body.as_ref().map_or(0, Vec::len))
+                    .await?;
+            }
+        }
+        let body = match body {
+            Some(bytes) if method == reqwest::Method::POST => Some(
+                crate::network::maybe_gzip_request_body(&host, &mut headers, bytes),
+            ),
+            other => other,
+        };
         let request = if self.emulated_hosts.contains(&host) {
             // Only anonymous free-lane inference requests rotate through opencode-egress.json;
             // authenticated API calls (e.g. OpenCode Go) and catalog GETs always go direct.
@@ -644,7 +668,7 @@ impl HostContext {
                     .and_then(|value| value.to_str().ok())
                     .is_some_and(|value| value.trim().eq_ignore_ascii_case("Bearer public"));
             let (client, used_egress_proxy) =
-                crate::network::emulated_client(&self.store, is_anonymous_inference).await?;
+                self.clients.emulated_client(is_anonymous_inference).await?;
             let build_emulated = |client: &wreq::Client, body: Option<Vec<u8>>| {
                 let mut request = client.request(method.clone(), url.as_str());
                 if !headers.is_empty() {
@@ -656,7 +680,7 @@ impl HostContext {
                 request
             };
             let fallback = if used_egress_proxy {
-                let direct = crate::network::emulated_client_direct(&self.store).await?;
+                let direct = self.clients.emulated_direct_client().await?;
                 Some(Box::new(build_emulated(&direct, body.clone())))
             } else {
                 None
@@ -666,11 +690,7 @@ impl HostContext {
                 fallback,
             }
         } else {
-            let client = crate::network::client_builder(&self.store)
-                .await?
-                .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(Duration::from_secs(30))
-                .build()?;
+            let client = self.clients.provider_client().await?;
             let mut request = client.request(method, url);
             if !headers.is_empty() {
                 request = request.headers(headers);
@@ -684,11 +704,6 @@ impl HostContext {
             .as_ref()
             .map(|state| state.cancellation.clone())
             .unwrap_or_default();
-        let recorder = invocation.and_then(|state| state.claim_recorder());
-        if let Some(recorder) = &recorder {
-            let (headers, body) = recorded_network_request(params)?;
-            recorder.request(headers, &body).await?;
-        }
         Ok((request, cancellation, recorder))
     }
 
@@ -701,6 +716,9 @@ impl HostContext {
         body: Vec<u8>,
         headers: &mut reqwest::header::HeaderMap,
     ) -> Vec<u8> {
+        let Some(route) = self.headroom.route(request_id).await else {
+            return body;
+        };
         let mut value: serde_json::Value = match serde_json::from_slice(&body) {
             Ok(value) => value,
             Err(_) => return body,
@@ -722,12 +740,11 @@ impl HostContext {
         if !model_request {
             return body;
         }
-        let Some(route) = self.headroom.route(request_id).await else {
+        let Ok(client) = self.clients.default_client().await else {
             return body;
         };
         let mut extra = reqwest::header::HeaderMap::new();
-        crate::headroom::compress_body(&reqwest::Client::new(), &route, &mut value, &mut extra)
-            .await;
+        crate::headroom::compress_body(&client, &route, &mut value, &mut extra).await;
         headers.extend(extra);
         serde_json::to_vec(&value).unwrap_or(body)
     }
@@ -773,12 +790,15 @@ impl HostContext {
         )
     }
 
-    /// Opens a streaming response: returns status and headers immediately, the body is pulled line by line via stream.read.
+    /// Opens a streaming response, returns status/headers immediately, and pushes
+    /// line batches directly over stdin so Deno never pays per-chunk pull round trips.
     async fn stream_open(
         &self,
+        call_id: &str,
         request_id: &str,
         params: serde_json::Value,
-    ) -> Result<serde_json::Value> {
+        stdin: &Arc<Mutex<ChildStdin>>,
+    ) -> Result<()> {
         let (request, cancellation, recorder) = self.request(request_id, &params).await?;
         let response = tokio::select! {
             _ = cancellation.cancelled() => return Err(Error::Cancelled),
@@ -789,6 +809,32 @@ impl HostContext {
             recorder.response_headers(status).await?;
         }
         let headers = header_map(&response);
+        let stream_id = uuid::Uuid::new_v4().to_string();
+        let stream_cancel = cancellation.child_token();
+        self.streams
+            .lock()
+            .await
+            .insert(stream_id.clone(), stream_cancel.clone());
+        let open_result = serde_json::json!({
+            "streamId": stream_id,
+            "status": status,
+            "headers": headers,
+        });
+        // Deliver HostResult before spawning the push task so the worker sees the
+        // stream metadata before any pushed StreamChunk arrives on stdin.
+        if let Err(error) = write_message(
+            stdin,
+            &HostMessage::HostResult {
+                id: call_id,
+                result: &open_result,
+            },
+        )
+        .await
+        {
+            self.streams.lock().await.remove(&stream_id);
+            stream_cancel.cancel();
+            return Err(error);
+        }
         let (sender, receiver) = mpsc::channel::<Result<String>>(256);
         let binary = params
             .get("binary")
@@ -799,58 +845,82 @@ impl HostContext {
             sender,
             recorder,
             binary,
-            cancellation,
+            stream_cancel.clone(),
         ));
-        let stream_id = uuid::Uuid::new_v4().to_string();
-        self.streams
-            .lock()
-            .await
-            .insert(stream_id.clone(), Arc::new(Mutex::new(receiver)));
-        Ok(serde_json::json!({
-            "streamId": stream_id,
-            "status": status,
-            "headers": headers,
-        }))
+        tokio::spawn(push_stream_chunks(
+            stream_id,
+            receiver,
+            stdin.clone(),
+            self.streams.clone(),
+            stream_cancel,
+        ));
+        Ok(())
     }
+}
 
-    async fn stream_read(&self, params: serde_json::Value) -> Result<serde_json::Value> {
-        let stream_id = required_string(&params, "streamId")?;
-        let lines_handle = self
-            .streams
-            .lock()
-            .await
-            .get(stream_id)
-            .cloned()
-            .ok_or_else(|| Error::Protocol(format!("unknown provider stream: {stream_id}")))?;
-        let mut receiver = lines_handle.lock().await;
-        let mut lines = Vec::new();
-        match receiver.recv().await {
+async fn push_stream_chunks(
+    stream_id: String,
+    mut receiver: mpsc::Receiver<Result<String>>,
+    stdin: Arc<Mutex<ChildStdin>>,
+    streams: ActiveStreams,
+    cancellation: CancellationToken,
+) {
+    let mut lines = Vec::with_capacity(64);
+    loop {
+        lines.clear();
+        let first = tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => break,
+            item = receiver.recv() => item,
+        };
+        let mut terminal_error: Option<String> = None;
+        let mut done = false;
+        match first {
             Some(Ok(line)) => lines.push(line),
             Some(Err(error)) => {
-                drop(receiver);
-                self.streams.lock().await.remove(stream_id);
-                return Err(error);
+                terminal_error = Some(error.to_string());
+                done = true;
             }
             None => {
-                drop(receiver);
-                self.streams.lock().await.remove(stream_id);
-                return Ok(serde_json::json!({ "lines": [], "done": true }));
+                done = true;
             }
         }
-        // Drains already-ready lines to cut round trips.
-        while lines.len() < 256 {
-            match receiver.try_recv() {
-                Ok(Ok(line)) => lines.push(line),
-                Ok(Err(error)) => {
-                    drop(receiver);
-                    self.streams.lock().await.remove(stream_id);
-                    return Err(error);
+        if !done {
+            while lines.len() < 256 {
+                match receiver.try_recv() {
+                    Ok(Ok(line)) => lines.push(line),
+                    Ok(Err(error)) => {
+                        terminal_error = Some(error.to_string());
+                        done = true;
+                        break;
+                    }
+                    Err(mpsc::error::TryRecvError::Disconnected) => {
+                        done = true;
+                        break;
+                    }
+                    Err(mpsc::error::TryRecvError::Empty) => break,
                 }
-                Err(_) => break,
             }
         }
-        Ok(serde_json::json!({ "lines": lines, "done": false }))
+        if write_message(
+            &stdin,
+            &HostMessage::StreamChunk {
+                stream_id: &stream_id,
+                lines: &lines,
+                done,
+                error: terminal_error.as_deref(),
+            },
+        )
+        .await
+        .is_err()
+        {
+            break;
+        }
+        if done {
+            break;
+        }
     }
+    streams.lock().await.remove(&stream_id);
 }
 
 fn header_map(response: &reqwest::Response) -> std::collections::BTreeMap<String, String> {
@@ -1053,11 +1123,11 @@ mod tests {
             provider_id: "test".into(),
             network_hosts: Arc::new(HashSet::from(["example.com".into()])),
             emulated_hosts: Arc::new(HashSet::new()),
-            store: store.clone(),
             headroom: crate::headroom::HeadroomRuntime::new(
                 store.clone(),
                 crate::network::NetworkClients::new(store.clone()),
             ),
+            clients: crate::network::NetworkClients::new(store),
             invocations,
             streams: Arc::new(Mutex::new(HashMap::new())),
         }

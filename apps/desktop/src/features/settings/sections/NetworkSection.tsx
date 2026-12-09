@@ -1,9 +1,17 @@
 import { useEffect, useState } from "react";
-import { api, type ExternalApiSettings, type ProxySettings, type ProxySettingsInput } from "../../../shared/api";
+import {
+  api,
+  type ApiTunnelStatus,
+  type ExternalApiSettings,
+  type ProxySettings,
+  type ProxySettingsInput,
+} from "../../../shared/api";
 import { appStore, useAppStore } from "../../../shared/store/appStore";
 import { Button } from "../../../shared/ui/Button";
 import { Checkbox } from "../../../shared/ui/Checkbox";
 import { FormField, SecretTextInput, TextInput } from "../../../shared/ui/FormControls";
+import { Icon } from "../../../shared/ui/Icon";
+import { copyIcon } from "../../../shared/ui/icons";
 import { useMessage } from "../../../shared/ui/message";
 import { Select } from "../../../shared/ui/Select";
 import { Switch } from "../../../shared/ui/Switch";
@@ -15,7 +23,7 @@ export function networkGroups(): VirtualPageSection[] {
   return [
     { key: "ports", estimatedHeight: 170, content: <PortsGroup /> },
     { key: "outbound-proxy", estimatedHeight: 160, content: <OutboundProxyGroup /> },
-    { key: "external-api", estimatedHeight: 190, content: <ExternalApiGroup /> },
+    { key: "external-api", estimatedHeight: 340, content: <ExternalApiGroup /> },
   ];
 }
 
@@ -218,19 +226,69 @@ function OutboundProxyGroup() {
   </SectionCard>;
 }
 
+function formatMegabytes(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function tunnelStateLabel(status: ApiTunnelStatus): string {
+  switch (status.state) {
+    case "downloading":
+      return status.total_bytes
+        ? t("Downloading cloudflared ({downloaded} / {total})", {
+          downloaded: formatMegabytes(status.downloaded_bytes),
+          total: formatMegabytes(status.total_bytes),
+        })
+        : t("Downloading cloudflared ({downloaded})", {
+          downloaded: formatMegabytes(status.downloaded_bytes),
+        });
+    case "starting":
+      return t("Starting tunnel...");
+    case "running":
+      return t("Connected");
+    case "failed":
+      return t("Failed");
+    default:
+      return t("Disabled");
+  }
+}
+
+async function copyApiText(text: string): Promise<void> {
+  try {
+    await api.copyCursorText(text);
+    return;
+  } catch {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    throw new Error(t("Unable to copy to clipboard"));
+  }
+}
+
 function ExternalApiGroup() {
   const { ports } = useAppStore();
   const message = useMessage();
   const [saved, setSaved] = useState<ExternalApiSettings | null>(null);
   const [draft, setDraft] = useState<ExternalApiSettings>({ enabled: false, api_key: "" });
   const [saving, setSaving] = useState(false);
+  const [tunnel, setTunnel] = useState<ApiTunnelStatus | null>(null);
+  const [togglingTunnel, setTogglingTunnel] = useState(false);
 
   useEffect(() => {
     void api.externalApiSettings().then((settings) => {
       setSaved(settings);
       setDraft(settings);
     }).catch((cause: unknown) => message(cause instanceof Error ? cause.message : String(cause)));
+    void api.apiTunnelSettings().then(setTunnel).catch(() => {});
   }, [message]);
+
+  useEffect(() => {
+    if (!tunnel || (tunnel.state !== "downloading" && tunnel.state !== "starting")) return;
+    const timer = window.setInterval(() => {
+      void api.apiTunnelSettings().then(setTunnel).catch(() => {});
+    }, 1_000);
+    return () => window.clearInterval(timer);
+  }, [tunnel?.state]);
 
   const save = async () => {
     try {
@@ -246,8 +304,36 @@ function ExternalApiGroup() {
     }
   };
 
+  const setTunnelEnabled = async (enabled: boolean) => {
+    try {
+      setTogglingTunnel(true);
+      const next = await api.setApiTunnelSettings({ enabled });
+      setTunnel(next);
+      if (enabled) {
+        const refreshed = await api.externalApiSettings();
+        setSaved(refreshed);
+        setDraft(refreshed);
+      }
+    } catch (cause) {
+      message(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setTogglingTunnel(false);
+    }
+  };
+
+  const copyPublicUrl = async () => {
+    if (!tunnel?.api_base_url) return;
+    try {
+      await copyApiText(tunnel.api_base_url);
+      message(t("Public API URL copied"));
+    } catch (cause) {
+      message(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
   const address = `http://127.0.0.1:${ports.service_port}/byok/v1`;
   const changed = saved && (saved.enabled !== draft.enabled || saved.api_key !== draft.api_key);
+  const tunnelBusy = togglingTunnel || tunnel?.state === "downloading" || tunnel?.state === "starting";
 
   return <SectionCard title={t("External API")} action={<Button size="small" variant="primary" disabled={!changed || saving} onClick={() => void save()}>
     {saving ? t("Saving...") : t("Save")}
@@ -268,6 +354,48 @@ function ExternalApiGroup() {
       <div className={styles.address}>
         <strong>{t("Base URL")}</strong>
         <code>{address}</code>
+      </div>
+      <div className={styles.tunnelSection}>
+        <div className={styles.row}>
+          <div className={styles.description}>
+            <strong>{t("Public API tunnel")}</strong>
+            <small>{t("Expose the External API over a free Cloudflare Quick Tunnel. Automatically sets up cloudflared and returns a public HTTPS link protected by your API key.")}</small>
+          </div>
+          <Switch
+            label={t("Public API tunnel")}
+            checked={tunnel?.enabled ?? false}
+            disabled={!tunnel || togglingTunnel}
+            onChange={(enabled) => void setTunnelEnabled(enabled)}
+          />
+        </div>
+        {tunnel && (tunnel.enabled || tunnel.state === "failed") && (
+          <div className={styles.row}>
+            <div className={styles.description}>
+              <strong>{t("Tunnel status")}</strong>
+              {tunnel.detail && <small>{tunnel.detail}</small>}
+            </div>
+            <div className={styles.actions}>
+              <span className={styles.value} data-state={tunnel.state}>
+                {tunnelStateLabel(tunnel)}
+              </span>
+              {tunnel.state === "failed" && (
+                <Button size="small" disabled={tunnelBusy} onClick={() => void setTunnelEnabled(true)}>
+                  {t("Retry")}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+        {tunnel?.api_base_url && (
+          <div className={styles.address}>
+            <strong>{t("Public Base URL")}</strong>
+            <code>{tunnel.api_base_url}</code>
+            <Button size="small" onClick={() => void copyPublicUrl()}>
+              <Icon icon={copyIcon} size="1em" />
+              <span>{t("Copy")}</span>
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   </SectionCard>;

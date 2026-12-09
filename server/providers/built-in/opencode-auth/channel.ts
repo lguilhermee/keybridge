@@ -23,18 +23,22 @@ const CHAT_URL = `${API_BASE}/chat/completions`;
 const RESPONSES_URL = `${API_BASE}/responses`;
 
 const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const SESSION_ENCODER = new TextEncoder();
+const SESSION_ID_CACHE = new Map<string, string>();
+const MAX_SESSION_ID_CACHE = 512;
 
 /**
  * The x-opencode-session header replicates the official client's ses_<12hex><14base62> format;
  * session affinity + usage attribution are derived stably from the cacheKey.
  */
 export async function sessionId(cacheKey: string | null): Promise<string> {
+  const key = cacheKey ?? "default";
+  const cached = SESSION_ID_CACHE.get(key);
+  if (cached !== undefined) return cached;
   const digest = new Uint8Array(
     await crypto.subtle.digest(
       "SHA-256",
-      new TextEncoder().encode(
-        `opencode\0cursor-byok\0${cacheKey ?? "default"}`,
-      ),
+      SESSION_ENCODER.encode(`opencode\0cursor-byok\0${key}`),
     ),
   );
   const timeHex = [...digest.subarray(0, 6)]
@@ -44,7 +48,13 @@ export async function sessionId(cacheKey: string | null): Promise<string> {
   for (let index = 6; index < 20; index++) {
     randomPart += BASE62[digest[index] % 62];
   }
-  return `ses_${timeHex}${randomPart}`;
+  const result = `ses_${timeHex}${randomPart}`;
+  if (SESSION_ID_CACHE.size >= MAX_SESSION_ID_CACHE) {
+    const oldest = SESSION_ID_CACHE.keys().next().value;
+    if (oldest !== undefined) SESSION_ID_CACHE.delete(oldest);
+  }
+  SESSION_ID_CACHE.set(key, result);
+  return result;
 }
 
 function requestLane(privateData: JsonValue | undefined): Lane {

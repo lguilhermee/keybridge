@@ -26,6 +26,7 @@ import { selectableModelOptions } from "../../../shared/utils/selectableModelOpt
 import type { VirtualPageSection } from "../../../shell/layout/VirtualPage";
 import { SectionCard } from "../SectionCard";
 import { RefusalFallbackGroup } from "./RefusalFallbackGroup";
+import { PhoneRemotePanel } from "../../cursor/PhoneRemotePanel";
 import styles from "./sections.module.scss";
 
 function errorText(cause: unknown) {
@@ -34,6 +35,7 @@ function errorText(cause: unknown) {
 
 export function cursorGroups(): VirtualPageSection[] {
   return [
+    { key: "phone-remote", estimatedHeight: 520, content: <PhoneRemotePanel /> },
     { key: "tab", estimatedHeight: 120, content: <TabGroup /> },
     { key: "commit", estimatedHeight: 110, content: <CommitGroup /> },
     { key: "image-generation", estimatedHeight: 200, content: <ImageGenerationGroup /> },
@@ -468,9 +470,11 @@ const CODEX_IMAGE_MODELS = [
 ];
 
 const ANTIGRAVITY_IMAGE_MODELS = [
-  { value: "gemini-nano-banana-2.1", label: "gemini-nano-banana-2.1" },
-  { value: "gemini-3.1-flash-image", label: "gemini-3.1-flash-image" },
-  { value: "gemini-3-pro-image", label: "gemini-3-pro-image" },
+  { value: "gemini-nano-banana-3", label: "gemini-nano-banana-3 (Nano Banana 3)" },
+  { value: "gemini-nano-banana-2.1", label: "gemini-nano-banana-2.1 (Nano Banana 2.1)" },
+  { value: "gemini-3.1-flash-image", label: "gemini-3.1-flash-image (Nano Banana 2)" },
+  { value: "gemini-3.1-flash-lite-image", label: "gemini-3.1-flash-lite-image (Nano Banana 2 Lite)" },
+  { value: "gemini-3-pro-image", label: "gemini-3-pro-image (Nano Banana Pro)" },
 ];
 
 function ImageGenerationGroup() {
@@ -479,7 +483,7 @@ function ImageGenerationGroup() {
   const [draft, setDraft] = useState<ImageGenerationSettings>({
     mode: "auto",
     codexModel: "gpt-image-2",
-    antigravityModel: "gemini-nano-banana-2.1",
+    antigravityModel: "gemini-nano-banana-3",
   });
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);

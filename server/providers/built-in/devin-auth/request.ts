@@ -177,11 +177,39 @@ function uuid(hex: string): string {
   }-${value.slice(20)}`;
 }
 
+const STRIPPED_SCHEMA_CACHE = new Map<string, string>();
+const MAX_STRIPPED_SCHEMA_CACHE = 256;
+
+function strippedSchemaJson(schema: JsonValue): string {
+  const raw = JSON.stringify(schema);
+  const hit = STRIPPED_SCHEMA_CACHE.get(raw);
+  if (hit !== undefined) return hit;
+  const stripped = JSON.stringify(stripSchemaAnnotations(schema));
+  if (STRIPPED_SCHEMA_CACHE.size >= MAX_STRIPPED_SCHEMA_CACHE) {
+    const oldest = STRIPPED_SCHEMA_CACHE.keys().next().value;
+    if (oldest !== undefined) STRIPPED_SCHEMA_CACHE.delete(oldest);
+  }
+  STRIPPED_SCHEMA_CACHE.set(raw, stripped);
+  return stripped;
+}
+
+const HASH_ENCODER = new TextEncoder();
+const HASH_CACHE = new Map<string, string>();
+const MAX_HASH_CACHE = 2048;
+
 async function hash(text: string): Promise<string> {
+  const cached = HASH_CACHE.get(text);
+  if (cached !== undefined) return cached;
   const bytes = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
+    await crypto.subtle.digest("SHA-256", HASH_ENCODER.encode(text)),
   );
-  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const digest = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  if (HASH_CACHE.size >= MAX_HASH_CACHE) {
+    const oldest = HASH_CACHE.keys().next().value;
+    if (oldest !== undefined) HASH_CACHE.delete(oldest);
+  }
+  HASH_CACHE.set(text, digest);
+  return digest;
 }
 
 function content(
@@ -205,7 +233,12 @@ export function pairToolResults(prompts: Prompt[]): Prompt[] {
   for (const prompt of prompts) {
     if (prompt.source === 4) {
       const id = prompt.toolCallId!;
-      queues.set(id, [...(queues.get(id) ?? []), prompt]);
+      let list = queues.get(id);
+      if (!list) {
+        list = [];
+        queues.set(id, list);
+      }
+      list.push(prompt);
     }
   }
   const consumed = new Set<Prompt>();
@@ -268,7 +301,7 @@ export async function buildRequest(
     tools.push({
       name,
       description: name,
-      jsonSchemaString: JSON.stringify(stripSchemaAnnotations(tool.parameters)),
+      jsonSchemaString: strippedSchemaJson(tool.parameters),
     });
     described.push({
       name,
@@ -276,13 +309,16 @@ export async function buildRequest(
       parameters: tool.parameters,
     });
   }
+  const messageIds = await Promise.all(
+    request.messages.map((_, index) => hash(`${seed}:${index}`).then(uuid)),
+  );
   const prompts: Prompt[] = [];
   const system = [request.instructions];
   const lastAssistant = request.messages.findLastIndex((message) =>
     message.role === "assistant"
   );
   for (const [index, message] of request.messages.entries()) {
-    const messageId = uuid(await hash(`${seed}:${index}`));
+    const messageId = messageIds[index];
     if (message.role === "system") {
       system.push(content(message.content, false).prompt ?? "");
     } else if (message.role === "user") {
