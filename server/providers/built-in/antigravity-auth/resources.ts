@@ -7,7 +7,6 @@ import type {
   ResourceMetric,
   ResourcePatch,
   ResourceSnapshot,
-  ResourceState,
   ResourceView,
 } from "cursor-byok:resource";
 import {
@@ -39,11 +38,18 @@ export type QuotaMetric = {
   resetAtMs: number | null;
 };
 
+/** Quota pool a model draws from: Gemini, or the third-party pool (Claude, GPT-OSS) shown as Claude. */
+export type QuotaFamily = "gemini" | "claude";
+
+export function quotaFamily(actualModel: string): QuotaFamily {
+  return actualModel.trim().toLowerCase().startsWith("gemini") ? "gemini" : "claude";
+}
+
 export type AccountQuota = {
   planLabel: string | null;
-  limitReached: boolean;
-  coolingUntilMs: number | null;
   updatedAtMs: number;
+  /** When Google reported each pool exhausted, the time it becomes usable again. */
+  exhaustedUntilMs?: Partial<Record<QuotaFamily, number>>;
   claude?: QuotaMetric | null;
   claudeWeekly?: QuotaMetric | null;
   gemini?: QuotaMetric | null;
@@ -280,8 +286,6 @@ export async function queryAccountQuota(
         disabledModels,
         quota: {
           planLabel,
-          limitReached: false,
-          coolingUntilMs: null,
           updatedAtMs: Date.now(),
           claude: summary?.claude ?? (claudeFraction !== null
             ? { remainingPercent: Math.round(claudeFraction * 100), resetAtMs: claudeResetAtMs }
@@ -303,8 +307,6 @@ export async function queryAccountQuota(
     disabledModels: null,
     quota: {
       planLabel,
-      limitReached: false,
-      coolingUntilMs: null,
       updatedAtMs: Date.now(),
       claude: summary?.claude ?? null,
       claudeWeekly: summary?.claudeWeekly ?? null,
@@ -429,30 +431,33 @@ export function accountHeaders(data: AccountData): Record<string, string> {
   };
 }
 
-export function quotaState(quota: AccountQuota | null, nowMs = Date.now()): ResourceState {
-  if (!quota || !quota.limitReached) return { status: "ready" };
-  const coolingUntil = quota.coolingUntilMs;
-  if (coolingUntil !== null && coolingUntil > nowMs) {
-    return {
-      status: "cooling",
-      retryAtMs: coolingUntil,
-      message: "Antigravity rate limit reached; cooling down",
-    };
-  }
-  return { status: "ready" };
+/** Time until which the model's quota pool is exhausted on this account, or null when usable. */
+export function exhaustedUntil(
+  data: AccountData,
+  family: QuotaFamily,
+  nowMs = Date.now(),
+): number | null {
+  const until = data.quota?.exhaustedUntilMs?.[family];
+  return typeof until === "number" && until > nowMs ? until : null;
 }
 
+/**
+ * Parks only the exhausted quota pool; the account stays ready so its other pool keeps
+ * serving. A quota refresh replaces the quota and clears the parking.
+ */
 export function quotaExhaustedPatch(
   data: AccountData,
+  family: QuotaFamily,
   cooldownMs: number,
   nowMs = Date.now(),
 ): ResourcePatch {
-  const coolingUntilMs = nowMs + Math.max(5000, cooldownMs);
   const quota: AccountQuota = {
-    planLabel: data.quota?.planLabel ?? "Antigravity / Gemini",
-    limitReached: true,
-    coolingUntilMs,
-    updatedAtMs: nowMs,
+    planLabel: data.quota?.planLabel ?? null,
+    updatedAtMs: data.quota?.updatedAtMs ?? nowMs,
+    exhaustedUntilMs: {
+      ...data.quota?.exhaustedUntilMs,
+      [family]: nowMs + Math.max(5000, cooldownMs),
+    },
     claude: data.quota?.claude ?? null,
     claudeWeekly: data.quota?.claudeWeekly ?? null,
     gemini: data.quota?.gemini ?? null,
@@ -460,7 +465,7 @@ export function quotaExhaustedPatch(
   };
   return {
     privateData: { ...data, quota } as unknown as JsonValue,
-    state: quotaState(quota, nowMs),
+    state: { status: "ready" },
   };
 }
 

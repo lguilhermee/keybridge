@@ -22,7 +22,10 @@ impl Store {
             .create_if_missing(true)
             .foreign_keys(true)
             .journal_mode(SqliteJournalMode::Wal)
-            .synchronous(SqliteSynchronous::Full)
+            // NORMAL is SQLite's recommended setting under WAL: the database stays
+            // consistent, and commits skip the per-transaction fsync that FULL pays on
+            // every tool-result and message commit in the turn loop.
+            .synchronous(SqliteSynchronous::Normal)
             .busy_timeout(Duration::from_secs(5));
         let database_path = options.get_filename().to_owned();
         let pool = SqlitePoolOptions::new()

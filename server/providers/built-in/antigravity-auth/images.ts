@@ -4,7 +4,6 @@ import type {
   ImageGenerateResult,
 } from "cursor-byok:channel";
 import type { JsonValue, ProviderContext } from "cursor-byok:provider";
-import { classifyRateLimit } from "./channel.ts";
 import {
   ANTIGRAVITY_CLIENT_HEADERS,
   ANTIGRAVITY_ENDPOINTS,
@@ -14,7 +13,6 @@ import {
   type AccountData,
   accountData,
   isTokenExpired,
-  quotaExhaustedPatch,
   refreshAccount,
 } from "./resources.ts";
 
@@ -345,12 +343,10 @@ export async function generateAntigravityImage(
       lastBody = response.body;
 
       if (isQuotaStatus(response.status, response.body)) {
-        const limit = classifyRateLimit(response.body);
-        const cooldownMs = limit.retryAfterMs ?? (limit.retryable ? 30_000 : 60_000);
         return {
           status: "resource-error",
           message: parseErrorMessage(response.status, response.body),
-          patch: quotaExhaustedPatch(data, cooldownMs),
+          patch: patchData ? { privateData: patchData as unknown as JsonValue } : {},
         };
       }
 

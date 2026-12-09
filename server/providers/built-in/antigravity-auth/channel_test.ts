@@ -11,7 +11,9 @@ import {
   antigravitySessionId,
   classifyRateLimit,
   isQuotaError,
+  parseGoogleDuration,
   sanitizeSchema,
+  sanitizeSystemPrompt,
 } from "./channel.ts";
 import { antigravityModels, parseAntigravityModels, STATIC_ANTIGRAVITY_MODELS } from "./models.ts";
 
@@ -671,8 +673,7 @@ Deno.test("a temporary 429 is retried on the same account before failing over", 
   assert(run.events.some((event) => event.type === "text-delta"));
 });
 
-Deno.test("a 429 that persists through retries cools the account for Google's delay", async () => {
-  const before = Date.now();
+Deno.test("a 429 that persists through retries fails over without parking the account", async () => {
   const run = throttledInvoke([
     retryInfoBody("0.01s"),
     retryInfoBody("0.01s"),
@@ -681,19 +682,102 @@ Deno.test("a 429 that persists through retries cools the account for Google's de
   const result = await run.result;
   assertEquals(result.status, "resource-error");
   assertEquals(run.calls(), 3);
-  assertEquals(result.patch?.state?.status, "cooling");
-  const retryAtMs = (result.patch?.state as { retryAtMs?: number }).retryAtMs ?? 0;
-  assert(retryAtMs >= before + 5_000 && retryAtMs < before + 30_000);
+  assertEquals(result.patch, {});
 });
 
-Deno.test("exhausted quota fails over immediately without retrying", async () => {
+Deno.test("exhausted quota parks only the model's pool for Google's reset delay", async () => {
   const before = Date.now();
   const run = throttledInvoke([QUOTA_EXHAUSTED_BODY]);
   const result = await run.result;
   assertEquals(result.status, "resource-error");
   assertEquals(run.calls(), 1);
-  const retryAtMs = (result.patch?.state as { retryAtMs?: number }).retryAtMs ?? 0;
-  assert(retryAtMs >= before + 60_000);
+  assertEquals(result.patch?.state, { status: "ready" });
+  const parked = (result.patch?.privateData as {
+    quota: { exhaustedUntilMs: Record<string, number> };
+  }).quota.exhaustedUntilMs;
+  const threeHoursTwenty = (3 * 60 + 20) * 60_000;
+  assert(parked.gemini >= before + threeHoursTwenty && parked.gemini <= Date.now() + threeHoursTwenty);
+  assertEquals(parked.claude, undefined);
+});
+
+Deno.test("credit exhaustion without a delay parks the pool for the default cooldown", async () => {
+  const before = Date.now();
+  const run = throttledInvoke([JSON.stringify({
+    error: {
+      code: 429,
+      message: "Resource has been exhausted (e.g. check quota).",
+      status: "RESOURCE_EXHAUSTED",
+      details: [{
+        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+        reason: "INSUFFICIENT_G1_CREDITS_BALANCE",
+        metadata: { error_number: "2008" },
+      }],
+    },
+  })]);
+  const result = await run.result;
+  assertEquals(run.calls(), 1);
+  const parked = (result.patch?.privateData as {
+    quota: { exhaustedUntilMs: Record<string, number> };
+  }).quota.exhaustedUntilMs;
+  assert(parked.gemini >= before + 60_000 && parked.gemini <= Date.now() + 60_000);
+});
+
+Deno.test("a parked pool is skipped without a request while the other pool keeps serving", async () => {
+  let calls = 0;
+  const resource = snapshot({
+    accessToken: "token",
+    refreshToken: null,
+    displayName: "user@example.com",
+    projectId: "project",
+    quota: {
+      planLabel: "ULTRA",
+      updatedAtMs: Date.now(),
+      exhaustedUntilMs: { gemini: Date.now() + 90_000 },
+    },
+  });
+  const ctx = context({
+    stream: () => {
+      calls++;
+      return {
+        status: 200,
+        headers: {},
+        lines: sse([
+          'data: {"response":{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}}',
+        ]),
+      };
+    },
+  });
+
+  const gemini = await antigravityChannel.invoke(
+    { model: catalogModel("gemini-4-neon"), resource, request: request() },
+    { emit: () => {} },
+    ctx,
+  );
+  assertEquals(gemini.status, "resource-error");
+  assertEquals(calls, 0);
+  assert(
+    gemini.status === "resource-error" &&
+      gemini.message.startsWith("resource_exhausted: Antigravity Gemini quota exhausted") &&
+      gemini.message.endsWith("(retry in 2m)"),
+    gemini.status === "resource-error" ? gemini.message : "",
+  );
+
+  const claude = await antigravityChannel.invoke(
+    { model: catalogModel("claude-sonnet-4-6"), resource, request: request() },
+    { emit: () => {} },
+    ctx,
+  );
+  assertEquals(claude.status, "completed");
+  assertEquals(calls, 1);
+});
+
+Deno.test("parseGoogleDuration reads seconds, milliseconds, and Go durations", () => {
+  assertEquals(parseGoogleDuration("1.5s"), 1500);
+  assertEquals(parseGoogleDuration("500ms"), 500);
+  assertEquals(parseGoogleDuration("3h20m0s"), 12_000_000);
+  assertEquals(parseGoogleDuration("45m"), 2_700_000);
+  assertEquals(parseGoogleDuration(""), null);
+  assertEquals(parseGoogleDuration("soon"), null);
 });
 
 async function blockedEvents(lines: string[]): Promise<ModelEvent[]> {
@@ -922,7 +1006,11 @@ Deno.test("a refreshed request is classified by its own failure and keeps fresh 
     assertEquals((result.patch?.privateData as Record<string, JsonValue>)?.accessToken, "fresh-token");
     if (status === 401) assertEquals(result.patch?.state?.status, "invalid");
     else assert(result.patch?.state?.status !== "invalid");
-    if (status === 429) assertEquals(result.patch?.state?.status, "cooling");
+    if (status === 429) {
+      const quota = (result.patch?.privateData as { quota?: { exhaustedUntilMs?: Record<string, number> } })
+        ?.quota;
+      assert((quota?.exhaustedUntilMs?.gemini ?? 0) > Date.now(), "Gemini pool should be parked");
+    }
   }
 });
 
@@ -1605,4 +1693,73 @@ Deno.test("Antigravity generateImage falls back from Nano Banana 3 to 2.1 when u
   assertEquals(result.model, "gemini-nano-banana-2.1");
   assertEquals(result.images, [{ mediaType: "image/png", dataBase64: "FALLBACKIMG" }]);
 });
+
+Deno.test("sanitizeSystemPrompt rewrites CloudCode-blocked pi harness phrases", () => {
+  const prompt = [
+    "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files.",
+    "- When asked about: codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)",
+  ].join("\n");
+
+  const sanitized = sanitizeSystemPrompt(prompt);
+  assert(!sanitized.includes("pi, a coding agent harness"));
+  assert(!sanitized.includes("non-LLM models such as classifiers and image models"));
+  assert(sanitized.includes("running inside a coding agent environment"));
+  assert(sanitized.includes("auxiliary models such as classifiers and image generators"));
+  assertEquals(sanitizeSystemPrompt("You are a helpful assistant."), "You are a helpful assistant.");
+});
+
+Deno.test("Antigravity invoke sanitizes blocked pi harness phrases in systemInstruction", async () => {
+  let capturedSystem = "";
+  const req: LlmRequest = {
+    ...request(),
+    instructions:
+      "You are a coding assistant running inside pi, a coding agent harness.\n" +
+      "codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)",
+  };
+  const result = await antigravityChannel.invoke(
+    {
+      model: catalogModel("gemini-4-neon"),
+      resource: snapshot({
+        accessToken: "mock-token",
+        refreshToken: null,
+        projectId: "proj-1",
+        displayName: "user@example.com",
+        quota: null,
+      }),
+      request: req,
+    },
+    { emit: () => {} },
+    context({
+      stream: (_url, init) => {
+        const body = JSON.parse(init?.body ?? "{}") as {
+          request?: { systemInstruction?: { parts?: Array<{ text?: string }> } };
+        };
+        capturedSystem = body.request?.systemInstruction?.parts?.[0]?.text ?? "";
+        return {
+          status: 200,
+          headers: {},
+          lines: sse([
+            `data: ${
+              JSON.stringify({
+                response: {
+                  candidates: [{
+                    content: { parts: [{ text: "OK" }] },
+                    finishReason: "STOP",
+                  }],
+                },
+              })
+            }`,
+          ]),
+        };
+      },
+    }),
+  );
+
+  assertEquals(result.status, "completed");
+  assert(!capturedSystem.includes("pi, a coding agent harness"));
+  assert(!capturedSystem.includes("non-LLM models such as classifiers and image models"));
+  assert(capturedSystem.includes("a coding agent environment"));
+  assert(capturedSystem.includes("auxiliary models such as classifiers and image generators"));
+});
+
 

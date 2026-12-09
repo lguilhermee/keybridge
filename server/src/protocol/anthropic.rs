@@ -504,25 +504,35 @@ fn anthropic_messages(messages: &[ProjectedMessage]) -> Result<Vec<Value>> {
     Ok(output)
 }
 
+/// Marks the last two cacheable user/tool messages so a parallel tool round still reads the
+/// previous turn's cached prefix. With the system and tools breakpoints this stays within
+/// Anthropic's four-breakpoint limit.
 fn mark_cache_breakpoint(messages: &mut [Value]) {
-    let Some(message) = messages
+    let mut placed = 0;
+    for message in messages
         .iter_mut()
         .rev()
-        .find(|message| message.get("role").and_then(Value::as_str) == Some("user"))
-    else {
-        return;
-    };
-    let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) else {
-        return;
-    };
-    for block in content.iter_mut().rev() {
-        let kind = block.get("type").and_then(Value::as_str);
-        if !matches!(kind, Some("text" | "image" | "tool_result")) {
-            continue;
-        }
-        if let Some(block) = block.as_object_mut() {
-            block.insert("cache_control".into(), json!({"type": "ephemeral"}));
+        .filter(|message| message.get("role").and_then(Value::as_str) == Some("user"))
+    {
+        if placed == 2 {
             return;
+        }
+        let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        if let Some(block) = content
+            .iter_mut()
+            .rev()
+            .find(|block| {
+                matches!(
+                    block.get("type").and_then(Value::as_str),
+                    Some("text" | "image" | "tool_result")
+                )
+            })
+            .and_then(Value::as_object_mut)
+        {
+            block.insert("cache_control".into(), json!({"type": "ephemeral"}));
+            placed += 1;
         }
     }
 }
@@ -609,6 +619,22 @@ pub(crate) fn anthropic_usage(value: &Value) -> Usage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_breakpoints_cover_the_last_two_user_messages() {
+        let mut messages = vec![
+            json!({"role": "user", "content": [{"type": "text", "text": "first"}]}),
+            json!({"role": "assistant", "content": [{"type": "text", "text": "a"}]}),
+            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "1", "content": "r"}]}),
+            json!({"role": "assistant", "content": [{"type": "text", "text": "b"}]}),
+            json!({"role": "user", "content": [{"type": "text", "text": "latest"}]}),
+        ];
+        mark_cache_breakpoint(&mut messages);
+        let marked = |index: usize| messages[index]["content"][0].get("cache_control").is_some();
+        assert!(!marked(0));
+        assert!(marked(2));
+        assert!(marked(4));
+    }
 
     #[test]
     fn top_level_combinators_are_folded_into_one_object_schema() {

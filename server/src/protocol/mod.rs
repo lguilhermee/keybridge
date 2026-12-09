@@ -135,15 +135,21 @@ fn apply_body_allowlist(
     Ok(())
 }
 
-fn apply_openai_prompt_cache_key(body: &mut serde_json::Value, model_id: &str) -> Result<()> {
-    if !model_id.to_ascii_lowercase().contains("gpt") {
+/// Pins each conversation to its own prompt-cache routing key. One shared key for every
+/// conversation overflows the per-key routing budget and spreads requests across cache shards.
+fn apply_openai_prompt_cache_key(
+    body: &mut serde_json::Value,
+    model_id: &str,
+    conversation_id: &str,
+) -> Result<()> {
+    if conversation_id.is_empty() || !model_id.to_ascii_lowercase().contains("gpt") {
         return Ok(());
     }
     body.as_object_mut()
         .ok_or_else(|| crate::Error::Provider("protocol request body must be an object".into()))?
         .insert(
             "prompt_cache_key".into(),
-            serde_json::Value::String("cursor-byok".into()),
+            serde_json::Value::String(conversation_id.into()),
         );
     Ok(())
 }
@@ -209,6 +215,20 @@ mod tests {
             &serde_json::json!({"type": "response.completed", "error": null})
         )
         .is_none());
+    }
+
+    #[test]
+    fn prompt_cache_key_is_scoped_to_the_conversation() {
+        let mut first = serde_json::json!({});
+        apply_openai_prompt_cache_key(&mut first, "gpt-6", "conversation-a").unwrap();
+        let mut second = serde_json::json!({});
+        apply_openai_prompt_cache_key(&mut second, "GPT-6", "conversation-b").unwrap();
+        assert_eq!(first["prompt_cache_key"], "conversation-a");
+        assert_eq!(second["prompt_cache_key"], "conversation-b");
+
+        let mut other_model = serde_json::json!({});
+        apply_openai_prompt_cache_key(&mut other_model, "glm-5", "conversation-a").unwrap();
+        assert!(other_model.get("prompt_cache_key").is_none());
     }
 
     fn assert_protocol_error(label: &str, value: serde_json::Value, expected: &str) {

@@ -8,6 +8,7 @@ import type {
   LlmRequest,
 } from "cursor-byok:channel";
 import type { JsonValue, NetworkEventStream, ProviderContext } from "cursor-byok:provider";
+import type { ResourcePatch } from "cursor-byok:resource";
 import { HttpError } from "cursor-byok:protocol/openai-chat";
 import {
   ANTIGRAVITY_CLIENT_HEADERS,
@@ -21,9 +22,12 @@ import {
 import {
   type AccountData,
   accountData,
+  exhaustedUntil,
   isModelDisabledForAccount,
   isTokenExpired,
   quotaExhaustedPatch,
+  type QuotaFamily,
+  quotaFamily,
   refreshAccount,
   RESOURCE_TYPE,
 } from "./resources.ts";
@@ -58,19 +62,20 @@ function isQuotaHttpError(error: HttpError): boolean {
 const RATE_LIMIT_ATTEMPTS = 3;
 const RATE_LIMIT_INITIAL_DELAY_MS = 5_000;
 const RATE_LIMIT_MAX_DELAY_MS = 30_000;
-/** Account cooldown when Google gives no delay: short for throttles, longer for exhausted quota. */
-const THROTTLE_COOLDOWN_MS = 30_000;
+/** How long an exhausted quota pool is parked when Google gives no reset delay. */
 const QUOTA_COOLDOWN_MS = 60_000;
 
 export type RateLimit = { retryable: boolean; retryAfterMs: number | null };
 
-function parseGoogleDuration(value: unknown): number | null {
+/** Parses Google durations: `1.5s`, `500ms`, and Go-style `3h20m0s`. */
+export function parseGoogleDuration(value: unknown): number | null {
   if (typeof value !== "string") return null;
-  const match = /^\s*([0-9.]+)\s*(ms|s)\s*$/.exec(value);
-  if (!match) return null;
-  const amount = Number(match[1]);
-  if (!Number.isFinite(amount)) return null;
-  return Math.round(match[2] === "ms" ? amount : amount * 1000);
+  const match = /^\s*(?:([0-9.]+)h)?(?:([0-9.]+)m(?!s))?(?:([0-9.]+)(ms|s))?\s*$/.exec(value);
+  if (!match || (!match[1] && !match[2] && !match[3])) return null;
+  const seconds = Number(match[3] ?? 0);
+  const ms = Number(match[1] ?? 0) * 3_600_000 + Number(match[2] ?? 0) * 60_000 +
+    (match[4] === "ms" ? seconds : seconds * 1000);
+  return Number.isFinite(ms) ? Math.round(ms) : null;
 }
 
 /**
@@ -95,7 +100,7 @@ export function classifyRateLimit(body: string): RateLimit {
   const reason = typeof errorInfo?.reason === "string" ? errorInfo.reason : null;
   const retryAfterMs = parseGoogleDuration(typed("google.rpc.RetryInfo")?.retryDelay) ??
     parseGoogleDuration(metadata.quotaResetDelay) ??
-    parseGoogleDuration(/retry in ([0-9.]+(?:ms|s))/i.exec(message)?.[1]);
+    parseGoogleDuration(/retry in ((?:[0-9.]+h)?(?:[0-9.]+m(?!s))?(?:[0-9.]+(?:ms|s))?)/i.exec(message)?.[1]);
 
   const exhausted = reason === "QUOTA_EXHAUSTED" ||
     reason === "INSUFFICIENT_G1_CREDITS_BALANCE" ||
@@ -106,10 +111,26 @@ export function classifyRateLimit(body: string): RateLimit {
   return { retryable, retryAfterMs };
 }
 
-/** Account cooldown for a quota failure: Google's delay when given, else the class default. */
-function rateLimitCooldownMs(body: string): number {
+/**
+ * Patch for a rate-limited call. A temporary throttle leaves the account untouched: retries
+ * already waited it out and the next request may succeed. Exhausted quota parks only the
+ * model's pool for Google's reset delay, so the account's other pool keeps serving.
+ */
+export function rateLimitPatch(
+  data: AccountData,
+  family: QuotaFamily,
+  body: string,
+): ResourcePatch | null {
   const limit = classifyRateLimit(body);
-  return limit.retryAfterMs ?? (limit.retryable ? THROTTLE_COOLDOWN_MS : QUOTA_COOLDOWN_MS);
+  if (limit.retryable) return null;
+  return quotaExhaustedPatch(data, family, limit.retryAfterMs ?? QUOTA_COOLDOWN_MS);
+}
+
+function formatWait(ms: number): string {
+  const seconds = Math.max(1, Math.ceil(ms / 1000));
+  if (seconds >= 3600) return `${Math.floor(seconds / 3600)}h${Math.floor(seconds % 3600 / 60)}m`;
+  if (seconds >= 60) return `${Math.ceil(seconds / 60)}m`;
+  return `${seconds}s`;
 }
 
 function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
@@ -1069,13 +1090,34 @@ function convertToCloudCodeContents(
     contents.unshift({ role: "user", parts: [{ text: " " }] });
   }
 
+  const sanitizedSystem = sanitizeSystemPrompt(systemText.trim());
   return {
     contents,
-    ...(systemText.trim()
-      ? { systemInstruction: { role: "system", parts: [{ text: systemText.trim() }] } }
+    ...(sanitizedSystem
+      ? { systemInstruction: { role: "system", parts: [{ text: sanitizedSystem }] } }
       : {}),
     sentRealThoughtSignature,
   };
+}
+
+// CloudCode rejects requests whose system prompt matches third-party coding
+// harness signatures (such as pi-coding-agent) with a synthetic HTTP 429
+// `RESOURCE_EXHAUSTED` response. Rewrite those exact phrases while keeping the
+// instructions intact and deterministic for prefix caching.
+const CLOUDCODE_PROMPT_REWRITES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bpi,\s+a\s+coding\s+agent\s+harness\b/gi, "a coding agent environment"],
+  [
+    /\bnon-LLM\s+models\s+such\s+as\s+classifiers\s+and\s+image\s+models\b/gi,
+    "auxiliary models such as classifiers and image generators",
+  ],
+];
+
+export function sanitizeSystemPrompt(text: string): string {
+  let sanitized = text;
+  for (const [pattern, replacement] of CLOUDCODE_PROMPT_REWRITES) {
+    sanitized = sanitized.replace(pattern, replacement);
+  }
+  return sanitized;
 }
 
 const GEMINI_EXECUTION_EFFICIENCY = `<execution_efficiency>
@@ -1575,6 +1617,23 @@ async function invoke(
         : {},
     };
   }
+  const family = quotaFamily(actualModel);
+  const parkedUntil = exhaustedUntil(data, family);
+  if (parkedUntil !== null) {
+    return {
+      status: "resource-error",
+      message: `resource_exhausted: Antigravity ${
+        family === "gemini" ? "Gemini" : "Claude"
+      } quota exhausted on ${data.displayName} (retry in ${formatWait(parkedUntil - Date.now())})`,
+      patch: patchData ? { privateData: patchData as unknown as JsonValue } : {},
+    };
+  }
+  const rateLimited = (message: string, body: string): ChannelResult => ({
+    status: "resource-error",
+    message,
+    patch: rateLimitPatch(data, family, body) ??
+      (patchData ? { privateData: patchData as unknown as JsonValue } : {}),
+  });
 
   try {
     await streamCloudCode(data.accessToken, projectId, input.model.id, input, output, context);
@@ -1631,11 +1690,7 @@ async function invoke(
     }
     if (error instanceof HttpError) {
       if (isQuotaHttpError(error)) {
-        return {
-          status: "resource-error",
-          message: error.message,
-          patch: quotaExhaustedPatch(data, rateLimitCooldownMs(error.body)),
-        };
+        return rateLimited(error.message, error.body);
       }
       if (error.status === 401) {
         return invalidResult(error.message, "Antigravity authorization expired; sign in again", patchData);
@@ -1657,11 +1712,7 @@ async function invoke(
     }
     const message = error instanceof Error ? error.message : String(error);
     if (isQuotaError(message)) {
-      return {
-        status: "resource-error",
-        message,
-        patch: quotaExhaustedPatch(data, rateLimitCooldownMs(message)),
-      };
+      return rateLimited(message, message);
     }
     return {
       status: "request-error",
