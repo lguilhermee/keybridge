@@ -1,6 +1,6 @@
 //! Builds the `models` block for Antigravity's native gateway configuration.
 //!
-//! Reverse-engineered from Antigravity 2.38.0 (`language_server.exe` + Hub `main.js`):
+//! Reverse-engineered from Antigravity 2.39.0 (`language_server.exe` + Hub `main.js`):
 //! - `gateway.buildResponseFromAdminModelList` uses two distinct `Model` enum pools:
 //!   1. Built-in `geminimodels` slugs (`gemini-4-neon-{low,medium,high,xhigh}`, etc.) keep their
 //!      built-in `Model` enum and consume **0** custom placeholder slots.
@@ -29,7 +29,7 @@ const ANTIGRAVITY_PROVIDER_PREFIX: &str =
     "provider:dev.cursorbyok.providers.antigravity-auth:antigravity/";
 
 /// Built-in Gemini model families recognized by `geminimodels.LookupModelInfo` in
-/// Antigravity 2.38.0 (`language_server.exe`), each backed by its own built-in `Model`
+/// Antigravity 2.39.0 (`language_server.exe`), each backed by its own built-in `Model`
 /// enum values outside the 32 custom gateway placeholder slots.
 #[derive(Clone, Copy)]
 struct BuiltinGeminiFamily {

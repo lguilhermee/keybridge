@@ -1,0 +1,7 @@
+Aos 120 segundos: desconhecido. Não iniciei uma nova execução cronometrada, então não há screenshot nem tempo decorrido para a arte pequena, o primeiro quadro 1920×1080, a tela de carregamento completa ou o lobby. O caminho de launch retail documentado depende de uma substituição de anti-cheat, então parei antes de usá-lo.
+
+Verifiquei um resultado útil no trace retail anterior: o readback do Vulkan é o estágio mais antigo realmente observado preto. Para o quadro 0 em tamanho cheio, os registros do Vulkan e do SDL coincidem em janela, requisição, número do quadro e resolução. Ambos relatam zero pixels não pretos, com todos os 2.073.600 pixels tendo alpha diferente de zero. A imagem, portanto, já estava preta antes de o SDL enviá-la. Isso não estabelece quando ela ficou preta nem o que estava visível no prazo.
+
+O teste standalone do Bink é um controle separado: seu primeiro quadro tinha 124.537 pixels não pretos tanto antes do blit quanto depois do readback. O trace retail não tem amostra correspondente da textura de origem e não estabelece onde o decodificador retail começou a ler. Não há defeito demonstrado do Sogen a corrigir com base nessa evidência, então não fiz alteração.
+
+Salvei as linhas de trace correspondentes, sem argumentos do launcher nem tickets. A próxima evidência útil seria um screenshot com carimbo de tempo e um par origem/readback do mesmo quadro, a partir de um launch retail suportado com as proteções intactas.

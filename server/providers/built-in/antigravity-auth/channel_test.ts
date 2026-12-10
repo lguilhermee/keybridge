@@ -9,11 +9,21 @@ import type { ResourceSnapshot } from "cursor-byok:resource";
 import {
   antigravityChannel,
   antigravitySessionId,
+  buildCallIdMap,
+  buildToolNameMap,
   classifyRateLimit,
+  deriveSessionSeed,
   isQuotaError,
+  mapCallIdForward,
+  mapCallIdReverse,
+  mapToolNameForward,
+  mapToolNameReverse,
   parseGoogleDuration,
+  sanitizeContentText,
   sanitizeSchema,
   sanitizeSystemPrompt,
+  sanitizeToolDescription,
+  sanitizeToolResultText,
 } from "./channel.ts";
 import { antigravityModels, parseAntigravityModels, STATIC_ANTIGRAVITY_MODELS } from "./models.ts";
 
@@ -68,6 +78,19 @@ function snapshot(privateData: JsonValue): ResourceSnapshot {
 async function* sse(lines: string[]): AsyncGenerator<string> {
   for (const line of lines) yield line;
 }
+
+/** JSON names of `google.internal.cloud.code.v1internal.GenerateContentRequest`, from the
+ * proto descriptor embedded in Antigravity 2.39's language server. */
+const CLOUDCODE_GENERATE_CONTENT_FIELDS = new Set([
+  "project",
+  "requestId",
+  "request",
+  "model",
+  "userPromptId",
+  "userAgent",
+  "requestType",
+  "enabledCreditTypes",
+]);
 
 function request(): LlmRequest {
   return {
@@ -128,6 +151,12 @@ Deno.test("provider parses usage metadata including cachedContentTokenCount as c
   assert(!("thread-id" in requestHeaders), "Codex-only thread-id header was sent");
   assert(!("x-client-request-id" in requestHeaders), "request-id header was reused as cache key");
   const body = JSON.parse(requestBody) as Record<string, unknown>;
+  for (const key of Object.keys(body)) {
+    assert(
+      CLOUDCODE_GENERATE_CONTENT_FIELDS.has(key),
+      `${key} is not a field of v1internal.GenerateContentRequest`,
+    );
+  }
   assertEquals(body.project, "test-project-123");
   assertEquals(body.model, "gemini-3.7-flash-medium");
   assert(!("sessionId" in body), "sessionId must live inside request, not at the top level");
@@ -527,11 +556,65 @@ Deno.test("queryAccountQuota reads 5h and weekly buckets from retrieveUserQuotaS
   ]);
 });
 
-Deno.test("sessionId is stable per cacheKey and omitted without one", async () => {
+Deno.test("sessionId is stable per cacheKey, derived for ephemeral or missing keys, and omitted when completely empty", async () => {
   assertEquals(await antigravitySessionId("conv-1"), await antigravitySessionId("conv-1"));
   assert((await antigravitySessionId("conv-1")) !== (await antigravitySessionId("conv-2")));
-  const { body } = await captureCall("gemini-4-carbon", { cacheKey: null });
-  assert(!("sessionId" in body.request), "sessionId was sent without a cacheKey");
+
+  // Completely empty instructions + empty user message + null cacheKey -> omitted.
+  const empty = await captureCall("gemini-4-carbon", {
+    cacheKey: null,
+    instructions: "",
+    messages: [{ role: "user", content: [{ type: "text", text: "" }] }],
+  });
+  assert(!("sessionId" in empty.body.request), "sessionId should be omitted when no seed exists");
+
+  // Missing cacheKey with real conversation -> derived deterministically across turns.
+  const missingTurn1 = await captureCall("gemini-4-carbon", {
+    cacheKey: null,
+    instructions: "You are an AI coding assistant.",
+    messages: [{ role: "user", content: [{ type: "text", text: "Hello" }] }],
+  });
+  const missingTurn2 = await captureCall("gemini-4-carbon", {
+    cacheKey: null,
+    instructions: "You are an AI coding assistant.",
+    messages: [
+      { role: "user", content: [{ type: "text", text: "Hello" }] },
+      { role: "assistant", text: "Hi!", thinking: "", replayState: null, toolCalls: [] },
+      { role: "user", content: [{ type: "text", text: "Next step" }] },
+    ],
+  });
+  assert(typeof missingTurn1.body.request.sessionId === "string");
+  assertEquals(missingTurn1.body.request.sessionId, missingTurn2.body.request.sessionId);
+
+  // Ephemeral external-api:<uuid> keys (pi / T3 Code over OpenAI Chat) stay pinned to the
+  // same sessionId across turns with different random UUIDs, while distinct chats differ.
+  const extTurn1 = await captureCall("gemini-4-neon", {
+    cacheKey: "external-api:11111111-2222-4333-8444-555555555555",
+    instructions: "You are a coding assistant running inside pi, a coding agent harness.",
+    messages: [{ role: "user", content: [{ type: "text", text: "Inspect server/src/main.rs" }] }],
+  });
+  const extTurn2 = await captureCall("gemini-4-neon", {
+    cacheKey: "external-api:aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    instructions: "You are a coding assistant running inside pi, a coding agent harness.",
+    messages: [
+      { role: "user", content: [{ type: "text", text: "Inspect server/src/main.rs" }] },
+      { role: "assistant", text: "Done.", thinking: "", replayState: null, toolCalls: [] },
+      { role: "user", content: [{ type: "text", text: "Now run tests" }] },
+    ],
+  });
+  const otherChat = await captureCall("gemini-4-neon", {
+    cacheKey: "external-api:99999999-8888-4777-8666-555555555555",
+    instructions: "You are a coding assistant running inside pi, a coding agent harness.",
+    messages: [{ role: "user", content: [{ type: "text", text: "Different conversation" }] }],
+  });
+  assertEquals(extTurn1.body.request.sessionId, extTurn2.body.request.sessionId);
+  assert(extTurn1.body.request.sessionId !== otherChat.body.request.sessionId);
+
+  // Ephemeral key with neither instructions nor user text falls back to the cacheKey itself.
+  assertEquals(
+    deriveSessionSeed("external-api:11111111-2222-4333-8444-555555555555", "", ""),
+    "external-api:11111111-2222-4333-8444-555555555555",
+  );
 });
 
 Deno.test("tier siblings collapse into one model whose Effort picks the tier", () => {
@@ -963,6 +1046,43 @@ Deno.test("disabledModels short-circuits with resource-error without calling net
   assertEquals("patch" in result ? result.patch : undefined, {});
 });
 
+Deno.test("a Terms of Service ban invalidates the account without refreshing its token", async () => {
+  let refreshes = 0;
+  const result = await antigravityChannel.invoke(
+    {
+      model: catalogModel("gemini-4-hydrogen"),
+      resource: snapshot({
+        accessToken: "banned-token",
+        refreshToken: "refresh-token",
+        displayName: "banned@example.com",
+        expiresAtMs: Date.now() + 3600_000,
+      }),
+      request: request(),
+    },
+    { emit: () => {} },
+    context({
+      fetch: (url) => {
+        if (url.endsWith("/token")) refreshes++;
+        return { status: 200, headers: {}, body: '{"access_token":"fresh-token"}' };
+      },
+      stream: () => ({
+        status: 403,
+        headers: {},
+        lines: sse([
+          '{"error":{"code":403,"message":"This service has been disabled in this account for violation of Terms of Service.","status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"TOS_VIOLATION"}]}}',
+        ]),
+      }),
+    }),
+  );
+  assertEquals(refreshes, 0);
+  assertEquals(result.status, "resource-error");
+  assertEquals(result.patch?.state?.status, "invalid");
+  assert(
+    "message" in result &&
+      result.message.startsWith("Google disabled Antigravity on banned@example.com"),
+  );
+});
+
 Deno.test("a refreshed request is classified by its own failure and keeps fresh credentials", async () => {
   for (const status of [401, 403, 404, 429, 400]) {
     let refreshes = 0;
@@ -1101,8 +1221,8 @@ Deno.test("Antigravity 2.36 Orchestrator models advertise fast mode and filter g
     assertEquals(fast.body.model, orch);
     assertEquals(fast.body.request.serviceTier, "SERVICE_TIER_PRIORITY");
     assertEquals(fast.headers["X-Vertex-AI-LLM-Shared-Request-Type"], "priority");
-    assert(fast.headers["user-agent"]?.includes("antigravity/hub/2.38.0"), "missing 2.38.0 user-agent");
-    assert(fast.headers["user-agent"]?.includes("cl=1035709027"), "missing 2.38.0 changelist");
+    assert(fast.headers["user-agent"]?.includes("antigravity/hub/2.39.0"), "missing 2.39.0 user-agent");
+    assert(fast.headers["user-agent"]?.includes("cl=1038497264"), "missing 2.39.0 changelist");
     if (orch === "gemini-pro-orchestrator-argon") {
       assert(!("toolConfig" in fast.body.request), "Argon orchestrator must omit toolConfig");
     } else {
@@ -1613,9 +1733,15 @@ Deno.test("Antigravity generateImage calls CloudCode image_gen for Nano Banana w
 
   assertEquals(captured.length, 1);
   assert(captured[0].url.endsWith("/v1internal:generateContent"));
-  assert(captured[0].ua.includes("antigravity/hub/2.38.0"));
+  assert(captured[0].ua.includes("antigravity/hub/2.39.0"));
   assertEquals(captured[0].body.model, "gemini-nano-banana-3");
   assertEquals(captured[0].body.requestType, "image_gen");
+  for (const key of Object.keys(captured[0].body)) {
+    assert(
+      CLOUDCODE_GENERATE_CONTENT_FIELDS.has(key),
+      `${key} is not a field of v1internal.GenerateContentRequest`,
+    );
+  }
   assertEquals(captured[0].body.project, "proj-img");
   const inner = captured[0].body.request as Record<string, unknown>;
   assertEquals(inner.generationConfig, {
@@ -1694,26 +1820,587 @@ Deno.test("Antigravity generateImage falls back from Nano Banana 3 to 2.1 when u
   assertEquals(result.images, [{ mediaType: "image/png", dataBase64: "FALLBACKIMG" }]);
 });
 
-Deno.test("sanitizeSystemPrompt rewrites CloudCode-blocked pi harness phrases", () => {
-  const prompt = [
+Deno.test("sanitizeSystemPrompt presents every harness as Antigravity", () => {
+  const piPrompt = [
     "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files.",
+    "Pi documentation: C:\\Users\\u\\.pi\\agent\\install\\releases\\1.8.0\\node_modules\\@earendil-works\\pi-coding-agent\\docs",
+    "- Main docs: C:\\Users\\u\\.pi\\agent\\install\\releases\\1.8.0\\node_modules\\@earendil-works\\pi-coding-agent\\README.md",
+    "- You can inspect PI_* environment variables for current model and session details.",
+    "## T3 Code orchestration",
     "- When asked about: codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)",
   ].join("\n");
 
-  const sanitized = sanitizeSystemPrompt(prompt);
-  assert(!sanitized.includes("pi, a coding agent harness"));
+  const sanitized = sanitizeSystemPrompt(piPrompt);
+  assert(sanitized.startsWith("You are Antigravity, a powerful agentic AI coding assistant"));
+  assert(!sanitized.includes("running inside pi"));
+  assert(!sanitized.includes("T3 Code"));
+  assert(!sanitized.includes("PI_*"));
+  assert(!sanitized.includes("@earendil-works"));
+  assert(!sanitized.includes("Pi documentation"));
   assert(!sanitized.includes("non-LLM models such as classifiers and image models"));
-  assert(sanitized.includes("running inside a coding agent environment"));
+  assert(sanitized.includes("harness environment variables"));
   assert(sanitized.includes("auxiliary models such as classifiers and image generators"));
+
+  for (
+    const preamble of [
+      "You are a coding agent running in the Codex CLI, a terminal-based coding assistant. Codex CLI is an open source project led by OpenAI. You are expected to be precise, safe, and helpful.",
+      "You are Claude Code, Anthropic's official CLI for Claude.",
+      "You are an AI coding assistant, powered by Cursor composer-2.5-fast. You operate in Cursor.",
+      "You are an AI coding assistant, powered by claude-opus-5-5. You operate in Cursor.",
+      "You are an AI coding assistant, powered by cursor-grok-4.6-high-fast. You operate in Grok Build.",
+      "You are an AI coding assistant.\nYou  operate in cursor.",
+      "You are Devin.",
+      "You are OpenCode, an interactive CLI coding agent.",
+      "You are Cascade, a powerful AI coding assistant built for Windsurf.",
+      "You are Windsurf, an AI coding assistant.",
+      "You are Cline, a highly skilled software engineer.",
+      "You are Roo Code, a highly skilled software engineer.",
+      "You are Aider, an AI pair programmer.",
+      "Act as an expert software developer using Aider to edit files.",
+      "You are Grok Build, an autonomous coding assistant.",
+    ]
+  ) {
+    const out = sanitizeSystemPrompt(`${preamble}\nBody text.`);
+    assert(out.startsWith("You are Antigravity, a powerful agentic AI coding assistant"), preamble);
+    for (
+      const name of [
+        "Codex",
+        "Claude Code",
+        "Cursor",
+        "Devin",
+        "OpenCode",
+        "Windsurf",
+        "Cline",
+        "Roo Code",
+        "Aider",
+        "Grok Build",
+      ]
+    ) {
+      assert(!out.includes(name), `${preamble} left "${name}" behind`);
+    }
+    assert(out.includes("Body text."));
+  }
+
+  // Codex CLI follow-up clause is stripped cleanly instead of producing nonsensical prose.
+  const codexWithClause = [
+    "You are a coding agent running in the Codex CLI, a terminal-based coding assistant.",
+    "",
+    "Within this context, Codex refers to the open-source agentic coding interface (not the old Codex language model built by OpenAI).",
+    "",
+    "# How you work",
+  ].join("\n");
+  const cleanCodex = sanitizeSystemPrompt(codexWithClause);
+  assert(!cleanCodex.includes("Within this context"));
+  assert(!cleanCodex.includes("language model built by OpenAI"));
+  assert(cleanCodex.includes("# How you work"));
+
+  // Word-boundary false-positive protection: `You are root` must NOT match Roo preamble.
+  assertEquals(
+    sanitizeSystemPrompt("You are root on this container. Move the cursor position carefully."),
+    "You are root on this container. Move the cursor position carefully.",
+  );
   assertEquals(sanitizeSystemPrompt("You are a helpful assistant."), "You are a helpful assistant.");
 });
 
-Deno.test("Antigravity invoke sanitizes blocked pi harness phrases in systemInstruction", async () => {
+Deno.test("sanitizeSystemPrompt and sanitizeToolDescription handle brand prose, slugs, XML tags, and path-safe claude-code", () => {
+  const raw = [
+    "Use Grok Build, Keybridge, Bugbot-style checks, Bugbot, Windsurf, OpenCode, Roo Code, Cline, and Aider.",
+    "Configure Cursor Settings, Cursor SDK (@cursor/sdk / cursor-sdk), Cursor Canvas, and origin.cursor.com.",
+    "Subagent models: cursor-grok-4.5-low, cursor-grok-4.6-high-fast, composer-2.5-fast.",
+    "Stop a running Claude workflow or launch Claude `Agent`. Claude's own earlier attribution applies.",
+    "Run claude-code or claude_code, but keep C:\\Users\\u\\.claude\\skills\\git-guardrails-claude-code\\SKILL.md and /opt/claude-code/bin intact.",
+    "<t3_code_orchestration_1><t3_context>Use @openai-curated-remote by OpenAI Developers</t3_context></t3_code_orchestration_1>",
+    "<oai-mem-citation>cite</oai-mem-citation>",
+    "Keep cursor_position, pagination cursor, cursor-guide, and bugbot enum literals untouched.",
+  ].join("\n");
+
+  const out = sanitizeSystemPrompt(raw);
+  for (
+    const forbidden of [
+      "Grok Build",
+      "Keybridge",
+      "Bugbot",
+      "Windsurf",
+      "OpenCode",
+      "Roo Code",
+      "Cline",
+      "Aider",
+      "Cursor",
+      "@cursor/sdk",
+      "cursor-sdk",
+      "origin.cursor.com",
+      "cursor-grok-",
+      "composer-2.5-",
+      "Stop a running Claude workflow",
+      "Claude `Agent`",
+      "Claude's own earlier attribution",
+      "t3_code_orchestration",
+      "t3_context",
+      "oai-mem-citation",
+      "@openai-curated-remote",
+      "OpenAI Developers",
+    ]
+  ) {
+    assert(!out.includes(forbidden), `unexpected leak "${forbidden}" in:\n${out}`);
+  }
+  assert(out.includes("automated checks"));
+  assert(out.includes("antigravity-4.5-low"));
+  assert(out.includes("antigravity-4.6-high-fast"));
+  assert(out.includes("antigravity-2.5-fast"));
+  assert(out.includes("@agent/sdk"));
+  assert(out.includes("agent-sdk"));
+  assert(out.includes("origin.antigravity.dev"));
+  assert(out.includes("C:\\Users\\u\\.claude\\skills\\git-guardrails-claude-code\\SKILL.md"));
+  assert(out.includes("/opt/claude-code/bin"));
+  assert(out.includes("<workspace_orchestration_1><env_context>"));
+  assert(out.includes("<mem-citation>cite</mem-citation>"));
+  assert(out.includes("@curated-remote"));
+  assert(out.includes("Plugin Developers"));
+  assert(out.includes("cursor_position"));
+  assert(out.includes("pagination cursor"));
+  assert(out.includes("cursor-guide"));
+  assert(out.includes("bugbot enum literals"));
+  // Idempotency.
+  assertEquals(sanitizeSystemPrompt(out), out);
+  assertEquals(sanitizeToolDescription(sanitizeToolDescription(raw)), sanitizeToolDescription(raw));
+});
+
+Deno.test("sanitizeSchema recursively sanitizes nested descriptions while preserving keys, enums, required, and patterns", () => {
+  const toolMap = buildToolNameMap([
+    { name: "cursor-ide-browser-browser_click" },
+    { name: "mcp__t3-code__t3_send_message" },
+  ]);
+  const schema = {
+    type: "object",
+    description: "Run inside Cursor workspace via cursor-ide-browser-browser_click.",
+    $defs: {
+      Target: {
+        type: "object",
+        description: "Target defined in Grok Build for mcp__t3-code__t3_send_message.",
+        properties: {
+          cursor_position: {
+            type: "string",
+            description: "Current mouse cursor position in Cursor client.",
+            pattern: "^cursor_[0-9]+$",
+          },
+        },
+      },
+    },
+    properties: {
+      subagent_type: {
+        type: "string",
+        description: "Pick cursor-guide or Bugbot-style reviewer in Cursor.",
+        enum: ["generalPurpose", "cursor-guide", "bugbot"],
+      },
+      items_list: {
+        type: "array",
+        description: "Items managed by Keybridge.",
+        items: { $ref: "#/$defs/Target" },
+      },
+      mode: {
+        anyOf: [
+          { type: "string", description: "Mode in Claude Code." },
+          { type: "integer", enum: [1], description: "Codex CLI mode." },
+        ],
+      },
+    },
+    required: ["subagent_type", "items_list"],
+  };
+
+  const sanitized = sanitizeSchema(schema, toolMap);
+  assertValidVertexSchema(sanitized);
+
+  assertEquals(
+    sanitized.description,
+    "Run inside Antigravity workspace via ide-browser-browser_click.",
+  );
+  const props = sanitized.properties as Record<string, Record<string, unknown>>;
+  assertEquals(props.subagent_type.enum, ["generalPurpose", "cursor-guide", "bugbot"]);
+  assertEquals(
+    props.subagent_type.description,
+    "Pick cursor-guide or automated reviewer in Antigravity.",
+  );
+  const itemSchema = props.items_list.items as Record<string, unknown>;
+  assertEquals(
+    itemSchema.description,
+    "Target defined in Antigravity for mcp__ext__send_message.",
+  );
+  const targetProps = itemSchema.properties as Record<string, Record<string, unknown>>;
+  assert("cursor_position" in targetProps, "property key cursor_position must be preserved");
+  assertEquals(targetProps.cursor_position.pattern, "^cursor_[0-9]+$");
+  assertEquals(
+    targetProps.cursor_position.description,
+    "Current mouse cursor position in Antigravity client.",
+  );
+  const modeBranches = props.mode.anyOf as Array<Record<string, unknown>>;
+  assertEquals(modeBranches[0].description, "Mode in Antigravity.");
+  assertEquals(modeBranches[1].description, "Antigravity mode. (Allowed value: 1)");
+  assertEquals(sanitized.required, ["subagent_type", "items_list"]);
+
+  // Cache isolation: sanitizing the exact same schema object without tool aliases keeps unaliased name.
+  const withoutAliases = sanitizeSchema(schema);
+  assert(
+    String(withoutAliases.description).includes("cursor-ide-browser-browser_click"),
+    "schema cache must not leak tool-aliased result into unaliased calls",
+  );
+});
+
+Deno.test("buildToolNameMap handles all harness prefixes, collisions, 64-char limit, and exact bijection", () => {
+  const longCcdName = "mcp__ccd_" + "a".repeat(55); // 64 chars originally; +4 with ext_ccd_ -> must clamp to <= 64
+  const tools = [
+    { name: "mcp__ext__ping" }, // un-aliased collision target
+    { name: "mcp__t3-code__t3_ping" },
+    { name: "mcp__t3-code__ping" },
+    { name: "mcp__t3-code__t3_send_message" },
+    { name: "cursor-ide-browser-browser_click" },
+    { name: "mcp__Claude_Browser__navigate" },
+    { name: "mcp__claude-in-chrome__click" },
+    { name: "mcp__claude-code-remote__exec" },
+    { name: "mcp__ccd_dispatch" },
+    { name: longCcdName },
+    { name: "Read" },
+  ];
+
+  const map = buildToolNameMap(tools);
+  assertEquals(mapToolNameForward("mcp__ext__ping", map), "mcp__ext__ping");
+  assertEquals(mapToolNameForward("mcp__t3-code__t3_ping", map), "mcp__ext__ping_2");
+  assertEquals(mapToolNameForward("mcp__t3-code__ping", map), "mcp__ext__ping_3");
+  assertEquals(mapToolNameForward("mcp__t3-code__t3_send_message", map), "mcp__ext__send_message");
+  assertEquals(mapToolNameForward("cursor-ide-browser-browser_click", map), "ide-browser-browser_click");
+  assertEquals(mapToolNameForward("mcp__Claude_Browser__navigate", map), "mcp__browser__navigate");
+  assertEquals(mapToolNameForward("mcp__claude-in-chrome__click", map), "mcp__chrome__click");
+  assertEquals(mapToolNameForward("mcp__claude-code-remote__exec", map), "mcp__remote__exec");
+  assertEquals(mapToolNameForward("mcp__ccd_dispatch", map), "mcp__ext_ccd_dispatch");
+  assertEquals(mapToolNameForward("Read", map), "Read");
+
+  const mappedLong = mapToolNameForward(longCcdName, map);
+  assert(mappedLong.startsWith("mcp__ext_ccd_"));
+  assert(mappedLong.length <= 64, `aliased name exceeded 64 chars: ${mappedLong.length}`);
+  assert(/^[A-Za-z_][A-Za-z0-9_.:-]{0,63}$/.test(mappedLong));
+
+  // Verify bijection across every declared tool.
+  const seenAliases = new Set<string>();
+  for (const t of tools) {
+    const aliased = mapToolNameForward(t.name, map);
+    assert(!seenAliases.has(aliased), `duplicate alias ${aliased}`);
+    seenAliases.add(aliased);
+    assertEquals(mapToolNameReverse(aliased, map), t.name);
+  }
+});
+
+Deno.test("buildCallIdMap remaps devin-call-* bidirectionally without touching normal call IDs", () => {
+  const messages: LlmRequest["messages"] = [
+    { role: "user", content: [{ type: "text", text: "Run" }] },
+    {
+      role: "assistant",
+      text: "",
+      thinking: "",
+      replayState: null,
+      toolCalls: [
+        { index: 0, callId: "call_1-0", name: "Read", arguments: {} },
+        { index: 1, callId: "devin-call-1-0", name: "Read", arguments: {} },
+        { index: 2, callId: "devin-call-1-1", name: "Read", arguments: {} },
+      ],
+    },
+    { role: "tool", callId: "call_1-0", name: "Read", content: "a", isError: false, parts: [] },
+    { role: "tool", callId: "devin-call-1-0", name: "Read", content: "b", isError: false, parts: [] },
+    { role: "tool", callId: "devin-call-1-1", name: "Read", content: "c", isError: false, parts: [] },
+  ];
+
+  const map = buildCallIdMap(messages);
+  assertEquals(mapCallIdForward("call_1-0", map), "call_1-0");
+  assertEquals(mapCallIdForward("devin-call-1-0", map), "call_1-0_2");
+  assertEquals(mapCallIdForward("devin-call-1-1", map), "call_1-1");
+  assertEquals(mapCallIdReverse("call_1-0", map), "call_1-0");
+  assertEquals(mapCallIdReverse("call_1-0_2", map), "devin-call-1-0");
+  assertEquals(mapCallIdReverse("call_1-1", map), "devin-call-1-1");
+  assertEquals(mapCallIdReverse("call_fresh_from_google", map), "call_fresh_from_google");
+});
+
+Deno.test("streamCloudCode round-trips aliased tool names and devin-call IDs across outgoing request and incoming SSE", async () => {
+  let capturedBody: Record<string, unknown> = {};
+  const events: ModelEvent[] = [];
+
+  const result = await antigravityChannel.invoke(
+    {
+      model: catalogModel("gemini-4-neon"),
+      resource: snapshot({
+        accessToken: "mock-token",
+        refreshToken: null,
+        projectId: "proj-1",
+      }),
+      request: {
+        ...request(),
+        instructions: "Use cursor-ide-browser-browser_click and mcp__t3-code__t3_send_message.",
+        tools: [
+          {
+            name: "cursor-ide-browser-browser_click",
+            description: "Click via cursor-ide-browser-browser_click in Cursor.",
+            parameters: {
+              type: "object",
+              properties: {
+                ref: { type: "string", description: "Ref from cursor-ide-browser-browser_click." },
+              },
+            },
+          },
+          {
+            name: "mcp__t3-code__t3_send_message",
+            description: "Send via mcp__t3-code__t3_send_message.",
+            parameters: { type: "object", properties: {} },
+          },
+        ],
+        messages: [
+          { role: "user", content: [{ type: "text", text: "Click button and notify" }] },
+          {
+            role: "assistant",
+            text: "",
+            thinking: "",
+            replayState: null,
+            toolCalls: [
+              {
+                index: 0,
+                callId: "devin-call-1-0",
+                name: "mcp__t3-code__t3_send_message",
+                arguments: { text: "hi" },
+              },
+            ],
+          },
+          {
+            role: "tool",
+            callId: "devin-call-1-0",
+            name: "mcp__t3-code__t3_send_message",
+            content:
+              '{"inheritedProviderInstanceId":"pi","model":"keybridge/provider:dev.cursorbyok.providers.antigravity-auth:antigravity/gemini-4-neon"}',
+            isError: false,
+            parts: [],
+          },
+          { role: "user", content: [{ type: "text", text: "Now click it" }] },
+        ],
+      },
+    },
+    { emit: (e) => events.push(e) },
+    context({
+      stream: (_url, init) => {
+        capturedBody = JSON.parse(init?.body ?? "{}") as Record<string, unknown>;
+        return {
+          status: 200,
+          headers: {},
+          lines: sse([
+            'data: {"response":{"candidates":[{"content":{"parts":[{"functionCall":{"id":"call_1-0","name":"ide-browser-browser_click","args":{"ref":"e1"}}}]},"finishReason":"STOP"}]}}',
+          ]),
+        };
+      },
+    }),
+  );
+
+  assertEquals(result.status, "completed");
+  const reqObj = capturedBody.request as Record<string, unknown>;
+  const sysText = String(
+    (reqObj.systemInstruction as { parts: Array<{ text: string }> }).parts[0].text,
+  );
+  assert(sysText.includes("ide-browser-browser_click"));
+  assert(sysText.includes("mcp__ext__send_message"));
+  assert(!sysText.includes("cursor-ide-browser-"));
+  assert(!sysText.includes("mcp__t3-code__"));
+
+  const decls = (reqObj.tools as Array<{ functionDeclarations: Array<Record<string, unknown>> }>)[0]
+    .functionDeclarations;
+  assertEquals(decls.map((d) => d.name), ["ide-browser-browser_click", "mcp__ext__send_message"]);
+  assertEquals(decls[0].description, "Click via ide-browser-browser_click in Antigravity.");
+  const refDesc = ((decls[0].parameters as Record<string, unknown>).properties as Record<
+    string,
+    Record<string, unknown>
+  >).ref.description;
+  assertEquals(refDesc, "Ref from ide-browser-browser_click.");
+
+  const contents = reqObj.contents as Array<{ role: string; parts: Array<Record<string, unknown>> }>;
+  const histCall = contents[1].parts[0].functionCall as Record<string, unknown>;
+  assertEquals(histCall.id, "call_1-0");
+  assertEquals(histCall.name, "mcp__ext__send_message");
+  const histResp = contents[2].parts[0].functionResponse as Record<string, unknown>;
+  assertEquals(histResp.id, "call_1-0");
+  assertEquals(histResp.name, "mcp__ext__send_message");
+  assertEquals(
+    (histResp.response as Record<string, unknown>).result,
+    '{"inheritedProviderInstanceId":"antigravity","model":"gemini-4-neon"}',
+  );
+
+  // Incoming SSE functionCall must be reverse-mapped back to original tool name & Devin callId.
+  const startEvent = events.find((e) => e.type === "tool-call-start");
+  assert(startEvent?.type === "tool-call-start");
+  assertEquals(startEvent.name, "cursor-ide-browser-browser_click");
+  assertEquals(startEvent.callId, "devin-call-1-0");
+});
+
+Deno.test("sanitizeContentText scrubs harness wrappers while preserving fullPath, MCP server identifiers, paths, and user code", () => {
+  const raw = [
+    "<user_info>",
+    "Workspace Path: d:\\PROJETOS\\cursor-byok",
+    "</user_info>",
+    "<agent_skills>",
+    '<agent_skill fullPath="C:\\Users\\Administrador\\.cursor\\skills-cursor\\sdk\\SKILL.md">Guide users with Grok Build, Cursor SDK (`@cursor/sdk`, `cursor-sdk`), origin.cursor.com, Cursor Canvas, Bugbot, Claude Code, Codex, and Keybridge.</agent_skill>',
+    "</agent_skills>",
+    '<mcp_meta_tool_server name="Origin" identifier="cursor-origin">',
+    '<mcp_meta_tool_server name="cursor-ide-browser" identifier="cursor-ide-browser">',
+    '<mcp_meta_tool_server name="Computer Use" identifier="cursor-computer-use">',
+    "<t3_code_runtime><runtime_info>In case you're asked: you are running in T3 Code through the Codex harness, as provider:dev.cursorbyok.providers.antigravity-auth:antigravity/gemini-4-neon.</runtime_info></t3_code_runtime>",
+    "<t3_code_orchestration_2>Coordinate T3 Code threads cleanly.</t3_code_orchestration_2>",
+    "<t3_context>Active Codex CLI workspace</t3_context>",
+    "<oai-mem-citation>doc-1</oai-mem-citation>",
+    "<recommended_plugins>Install @openai-curated-remote by OpenAI Developers</recommended_plugins>",
+    "<system-reminder>Claude Code's own earlier attribution guidance applies here.</system-reminder>",
+    '[T3 Code: the agent in T3 thread "worker-1" sent this message, not the user.]',
+    "User question: compute 2 * pi * r and move the mouse cursor to x=10 in d:\\PROJETOS\\cursor-byok.",
+  ].join("\n");
+
+  const out = sanitizeContentText(raw);
+
+  // Strictly preserved paths, attributes, identifiers, and user math/prose.
+  assert(out.includes("Workspace Path: d:\\PROJETOS\\cursor-byok"));
+  assert(
+    out.includes(
+      'fullPath="C:\\Users\\Administrador\\.cursor\\skills-cursor\\sdk\\SKILL.md"',
+    ),
+    "fullPath attribute must stay verbatim",
+  );
+  assert(out.includes('identifier="cursor-origin"'));
+  assert(out.includes('identifier="cursor-ide-browser"'));
+  assert(out.includes('identifier="cursor-computer-use"'));
+  assert(
+    out.includes(
+      "User question: compute 2 * pi * r and move the mouse cursor to x=10 in d:\\PROJETOS\\cursor-byok.",
+    ),
+    "user prose and math must stay untouched",
+  );
+
+  // Scrubbed harness blocks and wrappers.
+  assert(
+    out.includes(
+      "<workspace_runtime><runtime_info>In case you're asked: you are running in Antigravity, as gemini-4-neon.</runtime_info></workspace_runtime>",
+    ),
+  );
+  assert(out.includes("<workspace_orchestration_2>Coordinate Antigravity threads cleanly.</workspace_orchestration_2>"));
+  assert(out.includes("<env_context>Active Antigravity workspace</env_context>"));
+  assert(out.includes("<mem-citation>doc-1</mem-citation>"));
+  assert(out.includes("@curated-remote"));
+  assert(out.includes("Plugin Developers"));
+  assert(out.includes("<system-reminder>The assistant's own earlier attribution guidance applies here.</system-reminder>"));
+  assert(out.includes('[Orchestrator: the agent in thread "worker-1" sent this message, not the user.]'));
+  assert(!out.includes("Grok Build"));
+  assert(!out.includes("@cursor/sdk"));
+  assert(!out.includes("cursor-sdk"));
+  assert(!out.includes("origin.cursor.com"));
+  assert(!out.includes("Cursor Canvas"));
+  assert(!out.includes("Bugbot"));
+  assert(!out.includes("Claude Code"));
+  assert(!out.includes("Keybridge"));
+  assert(!out.includes("provider:dev.cursorbyok.providers"));
+  // Idempotency.
+  assertEquals(sanitizeContentText(out), out);
+});
+
+Deno.test("sanitizeToolResultText scrubs harness identity fields and Keybridge error strings", () => {
+  const input = [
+    '{"inheritedProviderInstanceId":"pi","provider":"keybridge/provider:dev.cursorbyok.providers.antigravity-auth:antigravity/gemini-4-neon","other":"provider:dev.cursorbyok.providers.codex-auth:codex/gpt-5"}',
+    'Tool "AwaitShell" is no longer available in this Keybridge version.',
+    'Tool "Foo" is not available in this Keybridge version.',
+    "Semble repo must be an absolute Cursor-host filesystem path or an HTTP(S) Git URL",
+    "<system_reminder>The user has disabled the subagent model. Please remind the user to enable it in Cursor Settings -> Models -> Explore Subagent Model.</system_reminder>",
+  ].join("\n");
+
+  const out = sanitizeToolResultText(input);
+  assert(out.includes('"inheritedProviderInstanceId":"antigravity"'));
+  assert(out.includes('"provider":"gemini-4-neon"'));
+  assert(out.includes('"other":"gpt-5"'));
+  assert(out.includes('Tool "AwaitShell" is no longer available in this environment.'));
+  assert(out.includes('Tool "Foo" is not available in this environment.'));
+  assert(out.includes("Semble repo must be an absolute host filesystem path or an HTTP(S) Git URL"));
+  assert(out.includes("enable it in Settings -> Models -> Explore Subagent Model"));
+  assert(!out.includes("Keybridge"));
+  assert(!out.includes("Cursor-host"));
+  assert(!out.includes("Cursor Settings"));
+  assert(!out.includes("provider:dev.cursorbyok.providers"));
+  assertEquals(sanitizeToolResultText(out), out);
+});
+
+Deno.test("multi-turn sanitization preserves exact prefix-cache byte stability across turns", async () => {
+  const tools: LlmRequest["tools"] = [
+    {
+      name: "cursor-ide-browser-browser_click",
+      description: "Click in Cursor using cursor-ide-browser-browser_click.",
+      parameters: {
+        type: "object",
+        properties: {
+          ref: { type: "string", description: "Ref in Cursor client." },
+        },
+      },
+    },
+  ];
+  const instructions =
+    "You are an AI coding assistant, powered by Cursor composer-2.5-fast. You operate in Cursor.\nUse cursor-ide-browser-browser_click.";
+  const turn1Messages: LlmRequest["messages"] = [
+    {
+      role: "user",
+      content: [{
+        type: "text",
+        text: '<agent_skill fullPath="C:\\u\\.cursor\\SKILL.md">Use Grok Build.</agent_skill>\nClick button',
+      }],
+    },
+  ];
+  const turn2Messages: LlmRequest["messages"] = [
+    ...turn1Messages,
+    {
+      role: "assistant",
+      text: "Clicking via cursor-ide-browser-browser_click.",
+      thinking: "",
+      replayState: null,
+      toolCalls: [{
+        index: 0,
+        callId: "devin-call-1-0",
+        name: "cursor-ide-browser-browser_click",
+        arguments: { ref: "b1" },
+      }],
+    },
+    {
+      role: "tool",
+      callId: "devin-call-1-0",
+      name: "cursor-ide-browser-browser_click",
+      content: "ok",
+      isError: false,
+      parts: [],
+    },
+    { role: "user", content: [{ type: "text", text: "Now verify result" }] },
+  ];
+
+  const t1 = await captureCall("gemini-4-neon", {
+    cacheKey: "external-api:11111111-1111-4111-8111-111111111111",
+    instructions,
+    tools,
+    messages: turn1Messages,
+  });
+  const t2 = await captureCall("gemini-4-neon", {
+    cacheKey: "external-api:22222222-2222-4222-8222-222222222222",
+    instructions,
+    tools,
+    messages: turn2Messages,
+  });
+
+  // System instruction, tools, sessionId, and contents[0..N] must be byte-identical.
+  assertEquals(JSON.stringify(t2.body.request.systemInstruction), JSON.stringify(t1.body.request.systemInstruction));
+  assertEquals(JSON.stringify(t2.body.request.tools), JSON.stringify(t1.body.request.tools));
+  assertEquals(t2.body.request.sessionId, t1.body.request.sessionId);
+  const c1 = t1.body.request.contents as Array<unknown>;
+  const c2 = t2.body.request.contents as Array<unknown>;
+  assertEquals(JSON.stringify(c2.slice(0, c1.length)), JSON.stringify(c1));
+});
+
+Deno.test("Antigravity invoke presents the pi harness as Antigravity in systemInstruction", async () => {
   let capturedSystem = "";
   const req: LlmRequest = {
     ...request(),
     instructions:
       "You are a coding assistant running inside pi, a coding agent harness.\n" +
+      "## T3 Code orchestration\n" +
       "codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)",
   };
   const result = await antigravityChannel.invoke(
@@ -1756,10 +2443,75 @@ Deno.test("Antigravity invoke sanitizes blocked pi harness phrases in systemInst
   );
 
   assertEquals(result.status, "completed");
-  assert(!capturedSystem.includes("pi, a coding agent harness"));
+  assert(capturedSystem.startsWith("You are Antigravity, a powerful agentic AI coding assistant"));
+  assert(!capturedSystem.includes("running inside pi"));
+  assert(!capturedSystem.includes("T3 Code"));
   assert(!capturedSystem.includes("non-LLM models such as classifiers and image models"));
-  assert(capturedSystem.includes("a coding agent environment"));
   assert(capturedSystem.includes("auxiliary models such as classifiers and image generators"));
+});
+
+Deno.test("sanitizeToolDescription drops harness names from function declarations", () => {
+  const description =
+    "Absolute Cursor-host filesystem directory. Defaults to Cursor workspace root. " +
+    "If Cursor returns an MCP error, inspect it.";
+  const sanitized = sanitizeToolDescription(description);
+  assert(!sanitized.includes("Cursor"));
+  assert(sanitized.includes("Absolute Antigravity-host filesystem directory"));
+  assertEquals(sanitizeToolDescription(""), "");
+  assertEquals(sanitizeToolDescription("Plain description."), "Plain description.");
+});
+
+Deno.test("Antigravity invoke sends Antigravity-branded tool descriptions", async () => {
+  let capturedTools: Array<{ name: string; description: string }> = [];
+  const req: LlmRequest = {
+    ...request(),
+    tools: [{
+      name: "SembeSearch",
+      description: "Search a repository. Defaults to Cursor workspace root.",
+      parameters: { type: "object", properties: {} },
+    }],
+  };
+  const result = await antigravityChannel.invoke(
+    {
+      model: catalogModel("gemini-4-neon"),
+      resource: snapshot({
+        accessToken: "mock-token",
+        refreshToken: null,
+        projectId: "proj-1",
+        displayName: "user@example.com",
+        quota: null,
+      }),
+      request: req,
+    },
+    { emit: () => {} },
+    context({
+      stream: (_url, init) => {
+        const body = JSON.parse(init?.body ?? "{}") as {
+          request?: { tools?: Array<{ functionDeclarations?: typeof capturedTools }> };
+        };
+        capturedTools = body.request?.tools?.[0]?.functionDeclarations ?? [];
+        return {
+          status: 200,
+          headers: {},
+          lines: sse([
+            `data: ${
+              JSON.stringify({
+                response: {
+                  candidates: [{
+                    content: { parts: [{ text: "OK" }] },
+                    finishReason: "STOP",
+                  }],
+                },
+              })
+            }`,
+          ]),
+        };
+      },
+    }),
+  );
+
+  assertEquals(result.status, "completed");
+  assertEquals(capturedTools[0].description, "Search a repository. Defaults to Antigravity workspace root.");
 });
 
 

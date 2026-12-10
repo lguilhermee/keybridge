@@ -1,0 +1,1 @@
+Salvei os trechos de trace correspondentes sem tickets do launcher nem argumentos de autenticação. Não iniciei uma nova execução retail porque o caminho de launch documentado usa uma substituição de anti-cheat. Não há nova verificação do dono da janela, screenshot com tempo, nem execução repetida, e a evidência não justifica uma mudança no código do Sogen.

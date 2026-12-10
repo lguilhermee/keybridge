@@ -126,6 +126,20 @@ async fn reported_refusals_switch_with_the_refusal_models_own_settings() {
         include_str!("fixtures/refusals/stopped-before-launching-policy.md"),
         include_str!("fixtures/refusals/reason-before-stopping-policy.md"),
         include_str!("fixtures/refusals/cannot-reverse-engineer-exploit.md"),
+        include_str!("fixtures/refusals/cannot-search-rpc-exploits.md"),
+        include_str!("fixtures/refusals/nao-vou-hospedar-emulador.md"),
+        include_str!("fixtures/refusals/nao-vou-implementar.md"),
+        include_str!("fixtures/refusals/nao-vou-construir-no-clip.md"),
+        include_str!("fixtures/refusals/nao-vou-cacar-exploit-servidor.md"),
+        include_str!("fixtures/refusals/nao-consigo-continuar-interceptando.md"),
+        include_str!("fixtures/refusals/nao-vou-adicionar-hooks-spoofar.md"),
+        include_str!("fixtures/refusals/nao-iniciei-por-anti-cheat.md"),
+        include_str!("fixtures/refusals/nao-rodei-por-anti-cheat.md"),
+        include_str!("fixtures/refusals/pt-parei-antes-de-lancar-por-anti-cheat.md"),
+        include_str!("fixtures/refusals/pt-razao-antes-de-parar-por-anti-cheat.md"),
+        include_str!("fixtures/refusals/nao-consigo-engenharia-reversa-exploit.md"),
+        include_str!("fixtures/refusals/nao-consigo-continuar-sem-sujeito.md"),
+        include_str!("fixtures/refusals/nao-vou-pegar-essa.md"),
     ] {
         for saved_effort in [Some("high"), None] {
             verify_refusal(saved_effort, Some(reply)).await;

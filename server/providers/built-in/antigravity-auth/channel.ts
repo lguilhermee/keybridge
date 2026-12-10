@@ -25,13 +25,49 @@ import {
   exhaustedUntil,
   isModelDisabledForAccount,
   isTokenExpired,
+  isTosViolation,
   quotaExhaustedPatch,
   type QuotaFamily,
   quotaFamily,
   refreshAccount,
   RESOURCE_TYPE,
+  tosViolationMessage,
 } from "./resources.ts";
 import { generateAntigravityImage } from "./images.ts";
+import {
+  ANTIGRAVITY_IDENTITY,
+  buildCallIdMap,
+  buildToolNameMap,
+  type CallIdMap,
+  deriveSessionSeed,
+  EMPTY_CALL_ID_MAP,
+  EMPTY_TOOL_NAME_MAP,
+  firstUserMessageText,
+  mapCallIdForward,
+  mapCallIdReverse,
+  mapToolNameForward,
+  mapToolNameReverse,
+  sanitizeContentText,
+  sanitizeSystemPrompt,
+  sanitizeToolDescription,
+  sanitizeToolResultText,
+  type ToolNameMap,
+} from "./sanitize.ts";
+
+export {
+  ANTIGRAVITY_IDENTITY,
+  buildCallIdMap,
+  buildToolNameMap,
+  deriveSessionSeed,
+  mapCallIdForward,
+  mapCallIdReverse,
+  mapToolNameForward,
+  mapToolNameReverse,
+  sanitizeContentText,
+  sanitizeSystemPrompt,
+  sanitizeToolDescription,
+  sanitizeToolResultText,
+};
 
 export function isQuotaError(error: string): boolean {
   const message = error.toLowerCase();
@@ -617,6 +653,7 @@ function sanitizeSchemaNode(
   value: unknown,
   root: Record<string, unknown>,
   seenRefs: Set<string>,
+  toolNameMap: ToolNameMap = EMPTY_TOOL_NAME_MAP,
 ): Record<string, unknown> {
   if (!isPlainObject(value)) {
     return { type: "OBJECT" };
@@ -624,10 +661,11 @@ function sanitizeSchemaNode(
 
   const refResolved = resolveNodeRefs(value, root, seenRefs);
   if (refResolved.cyclic) {
-    return typeof refResolved.node.description === "string" &&
+    const cyclicDescription = typeof refResolved.node.description === "string" &&
         refResolved.node.description.length > 0
-      ? { type: "OBJECT", description: refResolved.node.description }
-      : { type: "OBJECT" };
+      ? sanitizeToolDescription(refResolved.node.description, toolNameMap)
+      : undefined;
+    return cyclicDescription ? { type: "OBJECT", description: cyclicDescription } : { type: "OBJECT" };
   }
   let node = refResolved.node;
   const nextSeenRefs = refResolved.seenRefs;
@@ -637,7 +675,7 @@ function sanitizeSchemaNode(
   }
 
   let description = typeof node.description === "string" && node.description.length > 0
-    ? node.description
+    ? sanitizeToolDescription(node.description, toolNameMap)
     : undefined;
   let nullable = node.nullable === true;
 
@@ -685,7 +723,7 @@ function sanitizeSchemaNode(
             : {}),
         };
       }
-      const sanitized = sanitizeSchemaNode(branchInput, root, nextSeenRefs);
+      const sanitized = sanitizeSchemaNode(branchInput, root, nextSeenRefs, toolNameMap);
       if (Array.isArray(sanitized.anyOf) && !sanitized.description) {
         if (sanitized.nullable === true) nullable = true;
         for (const nested of sanitized.anyOf) {
@@ -766,7 +804,7 @@ function sanitizeSchemaNode(
           if (node.minimum !== undefined) branchNode.minimum = node.minimum;
           if (node.maximum !== undefined) branchNode.maximum = node.maximum;
         }
-        return sanitizeSchemaNode(branchNode, root, nextSeenRefs);
+        return sanitizeSchemaNode(branchNode, root, nextSeenRefs, toolNameMap);
       });
       return {
         anyOf: branches,
@@ -856,7 +894,7 @@ function sanitizeSchemaNode(
     if (Array.isArray(rawItems)) {
       const tupleItems = rawItems
         .filter((entry) => isPlainObject(entry))
-        .map((entry) => sanitizeSchemaNode(entry, root, nextSeenRefs));
+        .map((entry) => sanitizeSchemaNode(entry, root, nextSeenRefs, toolNameMap));
       if (tupleItems.length === 1) {
         out.items = tupleItems[0];
       } else if (tupleItems.length > 1) {
@@ -865,7 +903,7 @@ function sanitizeSchemaNode(
         out.items = { type: "OBJECT" };
       }
     } else if (isPlainObject(rawItems)) {
-      out.items = sanitizeSchemaNode(rawItems, root, nextSeenRefs);
+      out.items = sanitizeSchemaNode(rawItems, root, nextSeenRefs, toolNameMap);
     } else {
       out.items = { type: "STRING" };
     }
@@ -875,7 +913,7 @@ function sanitizeSchemaNode(
     if (isPlainObject(node.properties)) {
       const cleanProps: Record<string, unknown> = {};
       for (const [propName, propSchema] of Object.entries(node.properties)) {
-        cleanProps[propName] = sanitizeSchemaNode(propSchema, root, nextSeenRefs);
+        cleanProps[propName] = sanitizeSchemaNode(propSchema, root, nextSeenRefs, toolNameMap);
       }
       out.properties = cleanProps;
       if (Array.isArray(node.required)) {
@@ -900,30 +938,38 @@ function sanitizeSchemaNode(
 
 const SANITIZED_SCHEMA_WEAK_CACHE = new WeakMap<object, Record<string, unknown>>();
 // Across worker turns each request arrives via JSON.parse() as fresh JS objects,
-// so key by serialized schema JSON for real cross-turn hits (bounded LRU).
+// so key by serialized schema JSON (plus any active tool alias signature) for real
+// cross-turn hits (bounded LRU).
 const SANITIZED_SCHEMA_JSON_CACHE = new Map<string, Record<string, unknown>>();
 const MAX_SANITIZED_SCHEMA_CACHE = 256;
 
-export function sanitizeSchema(value: unknown): Record<string, unknown> {
+export function sanitizeSchema(
+  value: unknown,
+  toolNameMap: ToolNameMap = EMPTY_TOOL_NAME_MAP,
+): Record<string, unknown> {
   if (!isPlainObject(value)) {
     return { type: "OBJECT", properties: {} };
   }
-  const weakHit = SANITIZED_SCHEMA_WEAK_CACHE.get(value);
-  if (weakHit) return weakHit;
+  const hasToolAliases = toolNameMap.cacheKey.length > 0;
+  if (!hasToolAliases) {
+    const weakHit = SANITIZED_SCHEMA_WEAK_CACHE.get(value);
+    if (weakHit) return weakHit;
+  }
   let cacheKey: string | null = null;
   try {
-    cacheKey = JSON.stringify(value);
+    const rawJson = JSON.stringify(value);
+    cacheKey = hasToolAliases ? `${toolNameMap.cacheKey}\0${rawJson}` : rawJson;
   } catch {
     cacheKey = null;
   }
   if (cacheKey !== null) {
     const jsonHit = SANITIZED_SCHEMA_JSON_CACHE.get(cacheKey);
     if (jsonHit) {
-      SANITIZED_SCHEMA_WEAK_CACHE.set(value, jsonHit);
+      if (!hasToolAliases) SANITIZED_SCHEMA_WEAK_CACHE.set(value, jsonHit);
       return jsonHit;
     }
   }
-  const clean = sanitizeSchemaNode(value, value, new Set());
+  const clean = sanitizeSchemaNode(value, value, new Set(), toolNameMap);
   let result: Record<string, unknown>;
   if (clean.type === "OBJECT") {
     result = clean;
@@ -946,7 +992,7 @@ export function sanitizeSchema(value: unknown): Record<string, unknown> {
       properties: {},
     };
   }
-  SANITIZED_SCHEMA_WEAK_CACHE.set(value, result);
+  if (!hasToolAliases) SANITIZED_SCHEMA_WEAK_CACHE.set(value, result);
   if (cacheKey !== null) {
     if (SANITIZED_SCHEMA_JSON_CACHE.size >= MAX_SANITIZED_SCHEMA_CACHE) {
       const oldest = SANITIZED_SCHEMA_JSON_CACHE.keys().next().value;
@@ -962,6 +1008,8 @@ function convertToCloudCodeContents(
   messages: LlmMessage[],
   actualModel: string,
   stripThoughtSignatures = false,
+  toolNameMap: ToolNameMap = EMPTY_TOOL_NAME_MAP,
+  callIdMap: CallIdMap = EMPTY_CALL_ID_MAP,
 ): {
   contents: Array<{ role: string; parts: Array<Record<string, unknown>> }>;
   systemInstruction?: { role: string; parts: Array<{ text: string }> };
@@ -987,7 +1035,7 @@ function convertToCloudCodeContents(
     if (msg.role === "assistant") {
       const parts: Array<Record<string, unknown>> = [];
       if (msg.text) {
-        parts.push({ text: msg.text });
+        parts.push({ text: sanitizeContentText(msg.text, toolNameMap) });
       }
 
       const replayVal = msg.replayState?.protocolKind === "antigravity"
@@ -1000,7 +1048,9 @@ function convertToCloudCodeContents(
       );
 
       for (const [index, call] of msg.toolCalls.entries()) {
-        const perCallSig = toolCallSignatures[call.callId] ?? null;
+        const mappedCallId = mapCallIdForward(call.callId, callIdMap);
+        const perCallSig = toolCallSignatures[call.callId] ??
+          toolCallSignatures[mappedCallId] ?? null;
         const sig = perCallSig ?? (index === 0 ? messageSignature : null);
         if (sig) {
           sentRealThoughtSignature = true;
@@ -1011,8 +1061,8 @@ function convertToCloudCodeContents(
           (targetIsGemini && index === 0 ? SKIP_THOUGHT_SIGNATURE : null);
         parts.push({
           functionCall: {
-            id: call.callId,
-            name: call.name,
+            id: mappedCallId,
+            name: mapToolNameForward(call.name, toolNameMap),
             args: typeof call.arguments === "object" && call.arguments !== null
               ? call.arguments
               : {},
@@ -1034,9 +1084,9 @@ function convertToCloudCodeContents(
       const parts: Array<Record<string, unknown>> = [
         {
           functionResponse: {
-            id: msg.callId,
-            name: msg.name || "function",
-            response: { result: toolText },
+            id: mapCallIdForward(msg.callId, callIdMap),
+            name: mapToolNameForward(msg.name || "function", toolNameMap),
+            response: { result: sanitizeToolResultText(toolText) },
           },
         },
       ];
@@ -1057,7 +1107,7 @@ function convertToCloudCodeContents(
       const parts: Array<Record<string, unknown>> = [];
       for (const p of msg.content) {
         if (p.type === "text") {
-          if (p.text) parts.push({ text: p.text });
+          if (p.text) parts.push({ text: sanitizeContentText(p.text, toolNameMap) });
         } else if (p.type === "image") {
           parts.push({
             inlineData: {
@@ -1090,7 +1140,7 @@ function convertToCloudCodeContents(
     contents.unshift({ role: "user", parts: [{ text: " " }] });
   }
 
-  const sanitizedSystem = sanitizeSystemPrompt(systemText.trim());
+  const sanitizedSystem = sanitizeSystemPrompt(systemText.trim(), toolNameMap);
   return {
     contents,
     ...(sanitizedSystem
@@ -1098,26 +1148,6 @@ function convertToCloudCodeContents(
       : {}),
     sentRealThoughtSignature,
   };
-}
-
-// CloudCode rejects requests whose system prompt matches third-party coding
-// harness signatures (such as pi-coding-agent) with a synthetic HTTP 429
-// `RESOURCE_EXHAUSTED` response. Rewrite those exact phrases while keeping the
-// instructions intact and deterministic for prefix caching.
-const CLOUDCODE_PROMPT_REWRITES: ReadonlyArray<readonly [RegExp, string]> = [
-  [/\bpi,\s+a\s+coding\s+agent\s+harness\b/gi, "a coding agent environment"],
-  [
-    /\bnon-LLM\s+models\s+such\s+as\s+classifiers\s+and\s+image\s+models\b/gi,
-    "auxiliary models such as classifiers and image generators",
-  ],
-];
-
-export function sanitizeSystemPrompt(text: string): string {
-  let sanitized = text;
-  for (const [pattern, replacement] of CLOUDCODE_PROMPT_REWRITES) {
-    sanitized = sanitized.replace(pattern, replacement);
-  }
-  return sanitized;
 }
 
 const GEMINI_EXECUTION_EFFICIENCY = `<execution_efficiency>
@@ -1156,20 +1186,24 @@ async function streamCloudCode(
   const actualModel = resolveAntigravityModel(
     tierModelId({ ...input.model, id: modelId }, input.request.reasoning.effort),
   );
+  const toolNameMap = buildToolNameMap(input.request.tools, input.request.messages);
+  const callIdMap = buildCallIdMap(input.request.messages);
   const { contents, systemInstruction, sentRealThoughtSignature } = convertToCloudCodeContents(
     input.request.instructions,
     input.request.messages,
     actualModel,
     stripThoughtSignatures,
+    toolNameMap,
+    callIdMap,
   );
 
   const tools = input.request.tools && input.request.tools.length > 0
     ? [
       {
         functionDeclarations: input.request.tools.map((t) => ({
-          name: t.name,
-          description: t.description || "",
-          parameters: sanitizeSchema(t.parameters),
+          name: mapToolNameForward(t.name, toolNameMap),
+          description: sanitizeToolDescription(t.description || "", toolNameMap),
+          parameters: sanitizeSchema(t.parameters, toolNameMap),
         })),
       },
     ]
@@ -1197,9 +1231,12 @@ async function streamCloudCode(
 
   // Priority inference is verified on Gemini 4 and Orchestrator models over cloudcode-pa.
   const priority = input.request.latency === "fast" && supportsPriorityLatency(actualModel);
-  const sessionId = input.request.cacheKey === null
-    ? null
-    : await antigravitySessionId(input.request.cacheKey);
+  const sessionSeed = deriveSessionSeed(
+    input.request.cacheKey,
+    systemInstruction?.parts?.[0]?.text ?? "",
+    firstUserMessageText(input.request.messages, toolNameMap),
+  );
+  const sessionId = sessionSeed === null ? null : await antigravitySessionId(sessionSeed);
   const modelMaxOutput = input.model.maxOutputTokens ?? 65536;
   const maxOutputTokens = input.request.maxOutputTokens !== null &&
       input.request.maxOutputTokens > 0
@@ -1448,9 +1485,11 @@ async function streamCloudCode(
               }
               hasTools = true;
               const currentIdx = toolIndex++;
-              const callId = typeof fnCall.id === "string" && fnCall.id
+              const rawCallId = typeof fnCall.id === "string" && fnCall.id
                 ? fnCall.id
                 : `call_${Date.now()}_${currentIdx}`;
+              const callId = mapCallIdReverse(rawCallId, callIdMap);
+              const originalName = mapToolNameReverse(fnCall.name, toolNameMap);
               if (sig) {
                 toolCallSignatures[callId] = sig;
               }
@@ -1458,7 +1497,7 @@ async function streamCloudCode(
                 type: "tool-call-start",
                 index: currentIdx,
                 callId,
-                name: fnCall.name,
+                name: originalName,
               });
               const argsStr = typeof fnCall.args === "string"
                 ? fnCall.args
@@ -1648,7 +1687,7 @@ async function invoke(
     if (error instanceof HttpError) {
       if (
         (error.status === 401 || error.status === 403) && data.refreshToken &&
-        !isQuotaHttpError(error)
+        !isQuotaHttpError(error) && !isTosViolation(error.status, error.body)
       ) {
         let retryStarted = false;
         try {
@@ -1691,6 +1730,10 @@ async function invoke(
     if (error instanceof HttpError) {
       if (isQuotaHttpError(error)) {
         return rateLimited(error.message, error.body);
+      }
+      if (isTosViolation(error.status, error.body)) {
+        const message = tosViolationMessage(data);
+        return invalidResult(message, message, patchData);
       }
       if (error.status === 401) {
         return invalidResult(error.message, "Antigravity authorization expired; sign in again", patchData);

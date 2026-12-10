@@ -13,7 +13,9 @@ import {
   type AccountData,
   accountData,
   isTokenExpired,
+  isTosViolation,
   refreshAccount,
+  tosViolationMessage,
 } from "./resources.ts";
 
 export const DEFAULT_ANTIGRAVITY_IMAGE_MODEL = "gemini-nano-banana-3";
@@ -297,7 +299,8 @@ export async function generateAntigravityImage(
         (response.status === 401 || response.status === 403) &&
         data.refreshToken &&
         !refreshedOnce &&
-        !isQuotaStatus(response.status, response.body)
+        !isQuotaStatus(response.status, response.body) &&
+        !isTosViolation(response.status, response.body)
       ) {
         refreshedOnce = true;
         const refreshed = await refreshAccount(input.resource, context);
@@ -348,6 +351,11 @@ export async function generateAntigravityImage(
           message: parseErrorMessage(response.status, response.body),
           patch: patchData ? { privateData: patchData as unknown as JsonValue } : {},
         };
+      }
+
+      if (isTosViolation(response.status, response.body)) {
+        const message = tosViolationMessage(data);
+        return invalidResult(message, message, patchData);
       }
 
       if (response.status === 401) {

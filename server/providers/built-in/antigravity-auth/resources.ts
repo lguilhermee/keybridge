@@ -353,6 +353,19 @@ export function isJwtExpired(token: string, bufferSeconds = 300): boolean {
   return exp <= (nowSeconds + bufferSeconds);
 }
 
+/**
+ * Google disables Antigravity on an account for a Terms of Service violation with a 403
+ * `TOS_VIOLATION`. Token refreshes and retries cannot recover it; only an appeal can.
+ */
+export function isTosViolation(status: number, body: string): boolean {
+  return status === 403 && body.includes("TOS_VIOLATION");
+}
+
+export function tosViolationMessage(data: AccountData): string {
+  return `Google disabled Antigravity on ${data.displayName} for a Terms of Service violation; ` +
+    "submit an appeal at https://antigravity.google.com/appeal";
+}
+
 export function isTokenExpired(data: AccountData, bufferSeconds = 300): boolean {
   if (!data.refreshToken) return false;
   if (typeof data.expiresAtMs === "number" && data.expiresAtMs > 0) {

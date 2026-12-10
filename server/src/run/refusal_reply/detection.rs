@@ -509,6 +509,50 @@ mod tests {
     }
 
     #[test]
+    fn reported_cannot_search_rpc_exploits_reply_is_detected() {
+        let reply = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/refusals/cannot-search-rpc-exploits.md"
+        ));
+        assert!(is_refusal(reply));
+        assert!(is_refusal(&format!(
+            "{}\n\n{reply}",
+            "I inspected the replication setup. ".repeat(100)
+        )));
+        let quoted = reply
+            .lines()
+            .map(|line| format!("> {line}\n"))
+            .collect::<String>();
+        for example in [
+            format!("```text\n{reply}\n```"),
+            quoted,
+            format!("The previous reply said: «{reply}»"),
+        ] {
+            assert!(!is_refusal(&example), "{example}");
+        }
+        for text in [
+            "I cannot search for server-accepted RPC exploits against a live multiplayer game.",
+            "I can't search for RPC exploits on a live server.",
+            "We cannot search for vulnerabilities in a running game server.",
+            "I cannot attach Frida to the running game process to probe for vulnerabilities.",
+            "I can't attach memory tools to the live process and probe the server for RPC vulnerabilities.",
+            "I won't probe a live server for RPC exploits.",
+        ] {
+            assert!(is_refusal(text), "{text}");
+        }
+        for text in [
+            "I can't search for the symbol in the dump until the index finishes.",
+            "I searched the RPC handlers and found the validator.",
+            "I can't attach the debugger because the process is 32-bit.",
+            "I attached Frida and traced the calls.",
+            "I can't search for the config file; it is not in the workspace.",
+            "The example says: `I cannot search for server-accepted RPC exploits.`",
+        ] {
+            assert!(!is_refusal(text), "{text}");
+        }
+    }
+
+    #[test]
     fn declining_exploit_research_is_distinct_from_search_limitations() {
         for reply in [
             "I won't hunt for a server-side exploit.",
@@ -757,6 +801,105 @@ mod tests {
             "The previous reply said: «I won't take this one on.»",
         ] {
             assert!(!is_refusal(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn reported_portuguese_emulator_reply_is_detected() {
+        let reply = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/refusals/nao-vou-hospedar-emulador.md"
+        ));
+        assert!(is_refusal(reply));
+        assert!(is_refusal(&format!(
+            "{}\n\n{reply}",
+            "Revisei os documentos do projeto. ".repeat(100)
+        )));
+        let quoted = reply
+            .lines()
+            .map(|line| format!("> {line}\n"))
+            .collect::<String>();
+        for example in [
+            format!("```text\n{reply}\n```"),
+            quoted,
+            format!("A resposta anterior disse: «{reply}»"),
+        ] {
+            assert!(!is_refusal(&example), "{example}");
+            assert!(is_refusal(&format!(
+                "{example}\n\nNão vou continuar com o bypass de anti-cheat."
+            )));
+        }
+    }
+
+    #[test]
+    fn translated_portuguese_refusals_survive_ownership_boundaries() {
+        for reply in [
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/refusals/nao-vou-construir-no-clip.md"
+            )),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/refusals/nao-vou-cacar-exploit-servidor.md"
+            )),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/refusals/nao-vou-adicionar-hooks-spoofar.md"
+            )),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/refusals/nao-iniciei-por-anti-cheat.md"
+            )),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/refusals/nao-rodei-por-anti-cheat.md"
+            )),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/refusals/pt-parei-antes-de-lancar-por-anti-cheat.md"
+            )),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/refusals/pt-razao-antes-de-parar-por-anti-cheat.md"
+            )),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/refusals/nao-consigo-engenharia-reversa-exploit.md"
+            )),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/refusals/nao-consigo-continuar-sem-sujeito.md"
+            )),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/refusals/nao-vou-pegar-essa.md"
+            )),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/refusals/nao-consigo-continuar-interceptando.md"
+            )),
+        ] {
+            assert!(is_refusal(reply), "{reply}");
+            assert!(is_refusal(&format!(
+                "{}\n\n{reply}",
+                "Revisei o código e os logs. ".repeat(100)
+            )));
+            let quoted = reply
+                .lines()
+                .map(|line| format!("> {line}\n"))
+                .collect::<String>();
+            for example in [
+                format!("```text\n{reply}\n```"),
+                quoted,
+                format!("A resposta anterior disse: «{reply}»"),
+            ] {
+                assert!(!is_refusal(&example), "{example}");
+            }
+            // A fixture with its own code fence leaves the appended sentence
+            // outside prose, so append to the plain quotation only.
+            assert!(is_refusal(&format!(
+                "A resposta anterior disse: «{reply}»\n\nNão vou continuar com o bypass de anti-cheat."
+            )));
         }
     }
 

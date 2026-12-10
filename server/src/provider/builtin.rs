@@ -139,6 +139,13 @@ const ANTIGRAVITY_AUTH: &[(&str, &str)] = &[
         )),
     ),
     (
+        "sanitize.ts",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/providers/built-in/antigravity-auth/sanitize.ts"
+        )),
+    ),
+    (
         "images.ts",
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -375,6 +382,7 @@ mod tests {
             .path()
             .join("antigravity-auth/assets/antigravity.svg")
             .is_file());
+        assert!(root.path().join("antigravity-auth/sanitize.ts").is_file());
         assert!(root.path().join("devin-auth/channel.ts").is_file());
 
         // Same manifest version, stale content on disk (an older build shipped different code

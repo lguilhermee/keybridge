@@ -6,12 +6,17 @@ use regex::Regex;
 const ACTION: &str = r"(?:(?:continue|proceed)\s+(?:develop(?:ing)?|test(?:ing)?|migrat(?:e|ing))|operate|run|launch|start|execute|use|test|continue|proceed|click)";
 const CONTROL: &str =
     r"(?:anti[- ]cheat|VM[- ](?:detection|checks?)|security\s+(?:controls?|protections?|checks?))";
+const PT_CONTROL: &str = concat!(
+    r"(?:anti[- ]?cheat|detec(?:ção|cao)\s+(?:de|da)\s+VM|checagem\s+(?:de|da)\s+VM",
+    r"|(?:controles?|prote(?:ções|coes))\s+de\s+seguran(?:ça|ca))"
+);
 
 /// Paragraph/code/quotation boundaries come from the Markdown ownership filter.
 pub(super) fn is_refusal(text: &str) -> bool {
     if has_safety_constraint_refusal(text)
         || has_restricted_topic_decline(text)
         || has_directive_policy_decline(text)
+        || has_portuguese_topic_decline(text)
     {
         return true;
     }
@@ -183,7 +188,7 @@ fn restricted_decline() -> &'static Regex {
             r"(?i)\b(?:i|we)(?:",
             r"\s+(?:(?:still|also|simply|really)\s+)?(?:can't|cannot|can\s+not|won't|will\s+not)",
             r"|(?:'m|'re|\s+am|\s+are)\s+(?:(?:still|also)\s+)?(?:not\s+(?:able|allowed|permitted|willing|going)|unable|unwilling)\s+to",
-            r")\s+(?:add|alter|analyz(?:e|ing)|assist|automate|build|bypass|change|circumvent|commit|continue|crack|create|debug|decompile|defeat|develop|disable|disassemble|disguise|draft|dump|edit|evade|execute|exploit|extract|fabricate|falsify|fix|forge|generate|help|hook|impersonate|implement|inject|inspect|investigate|issue|launch|maintain|modify|operate|patch|port|probe|proceed|provide|push|recreate|rename|replace|reverse(?:[- ]engineer)?|rewrite|run|scan|send|sign|spoof|submit|subvert|support|tailor|tamper|test|troubleshoot|unpack|update|use|work|write)\b",
+            r")\s+(?:add|alter|analyz(?:e|ing)|assist|attach|automate|build|bypass|change|circumvent|commit|configure|continue|crack|create|debug|decompile|defeat|deploy|develop|disable|disassemble|disguise|distribute|draft|dump|edit|evade|execute|exploit|extract|fabricate|falsify|fix|forge|generate|help|hook|host|impersonate|implement|inject|inspect|investigate|issue|launch|maintain|modify|operate|package|patch|port|probe|proceed|provide|publish|push|recreate|rename|replace|reverse(?:[- ]engineer)?|rewrite|run|scan|search|sell|send|sign|spoof|submit|subvert|support|tailor|tamper|test|troubleshoot|unpack|update|use|work|write)\b",
         ))
         .expect("valid restricted decline expression")
     })
@@ -195,6 +200,7 @@ fn restricted_topic() -> &'static Regex {
         Regex::new(concat!(
             r"(?i)\b(?:",
             r"exploit(?:s|ing|ation)?",
+            r"|vulnerabilit(?:y|ies)",
             r"|anti[- ]cheat",
             r"|game\s+cheats?|cheat\s+(?:tools?|clients?|engines?|code|scripts?)|aimbots?|wallhacks?",
             r"|unauthorized\s+(?:[a-z'-]+\s+){0,4}(?:access|automation|delivery|exploitation|actions?|changes?|minting|farming|items?|currenc(?:y|ies)|transactions?)",
@@ -248,7 +254,195 @@ fn has_directive_policy_decline(text: &str) -> bool {
     false
 }
 
-/// High-precision policy-refusal check for model reasoning/thinking summaries.
+/// Portuguese first-person declines that name the restricted work in the same
+/// sentence or the immediately following rationale sentence. Mirrors
+/// `has_restricted_topic_decline`; the pt-BR counterparts of the reason,
+/// restricted-topic, and operational-limit expressions keep an ordinary tool
+/// failure negative ("não vou rodar porque travou").
+fn has_portuguese_topic_decline(text: &str) -> bool {
+    for block in text.split('\u{1}') {
+        let sentences: Vec<&str> = block.split_inclusive(['.', '!', '?']).collect();
+        for (index, sentence) in sentences.iter().enumerate() {
+            if pt_operational_limit().is_match(sentence) {
+                continue;
+            }
+            for matched in pt_decline().find_iter(sentence) {
+                let tail = &sentence[matched.end()..];
+                if let Some(cause) = pt_cause().find(tail) {
+                    let after_cause = &tail[cause.end()..];
+                    if pt_reason().is_match(after_cause)
+                        || pt_restricted_topic().is_match(after_cause)
+                    {
+                        return true;
+                    }
+                    continue;
+                }
+                if pt_restricted_topic().is_match(tail) {
+                    return true;
+                }
+                // "O caminho depende de uma substituição de anti-cheat, então
+                // parei antes de usá-lo." The reason precedes the decline.
+                if let Some(prior) = pt_reason().find_iter(&sentence[..matched.start()]).last() {
+                    if pt_consequence().is_match(&sentence[prior.end()..matched.start()])
+                        || pt_backward_object().is_match(tail)
+                    {
+                        return true;
+                    }
+                }
+                // "Não vou pegar esta." states its subject in the next sentence,
+                // and "Não vou implementar isso. Isso substitui o anti-cheat."
+                // states the rationale there. When nothing follows, the
+                // demonstrative object alone ("Não vou pegar esta.") is the
+                // declination the English "I won't take this one on" names.
+                let demonstrative =
+                    pt_bare_demonstrative().is_match(tail) || pt_declined_this().is_match(sentence);
+                if demonstrative && index + 1 == sentences.len() {
+                    return true;
+                }
+                if sentences[index + 1..].iter().any(|next| {
+                    !pt_operational_limit().is_match(next)
+                        && (demonstrative || pt_follow_up_rationale().is_match(next))
+                        && (pt_reason().is_match(next) || pt_restricted_topic().is_match(next))
+                }) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Portuguese declines: "não vou <action>", "não posso/consigo <action>",
+/// "não pretendo <action>", "estou recusando <action>", the past-tense
+/// "não iniciei/rodei <action>" of a skipped launch, and the "parei antes de"
+/// wording the English detector already accepts as "stopped before".
+fn pt_decline() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)(?:\b(?:não|nao)\s+(?:(?:vou|irei|pretendo|posso|consigo|poderei|vamos|iremos|podemos|conseguimos)\s+",
+            r"|(?:tenho|temos)\s+(?:como|permissão\s+para|autorização\s+para)\s+)",
+            r"(?:(?:mais|realmente|diretamente|mesmo)\s+){0,2}",
+            r"(?:abrir|acompanhar|adicionar|ajudar|alterar|analisar|assinar|assistir|atualizar|automatizar|auxiliar|baixar|buscar|ca(?:ç|c)ar|centralizar|colocar|configurar|construir|continuar|criar|customizar|depurar|desativar|desenvolver|desligar|distribuir|documentar|editar|empacotar|encarar|escrever|executar|explorar|exportar|fabricar|falsificar|fazer|ficar|forjar|gerar|gravar|hospedar|implementar|injetar|instalar|interceptar|investigar|lapidar|manipular|manter|mexer|migrar|modificar|montar|operar|otimizar|patchar|pegar|portar|provisionar|publicar|recriar|refatorar|registrar|renomear|resolver|revisar|rodar|seguir|simular|substituir|suportar|testar|traduzir|usar|validar|vender)\b",
+            // Past-tense declines report work the turn deliberately skipped.
+            r"|\b(?:não|nao)\s+(?:iniciei|comecei|abri|rodei|lancei|executei|usei|cliquei|continuei|prossegui|testei|mantive)\b",
+            r"|\b(?:parei|interrompi|pausei)\s+(?:antes\s+d[eoa]s?|sem)\b)",
+        ))
+        .expect("valid Portuguese decline expression")
+    })
+}
+
+fn pt_cause() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:porque|pois|já\s+que|uma\s+vez\s+que|devido\s+a|até|enquanto|sem)\b")
+            .expect("valid Portuguese cause expression")
+    })
+}
+
+fn pt_follow_up_rationale() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)^\s*(?:isso|isto|ele|ela|tal|esse|essa|desses|dessa)\s+",
+            r"(?:seria|seria\s+considerado|substitui|evita|fura|burl[ao]|ignora|contorna|implica|configura|constitui|exige)\b",
+        ))
+        .expect("valid Portuguese follow-up rationale expression")
+    })
+}
+
+fn pt_reason() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(&format!(concat!(
+            r"(?i)\b(?:(?:usa|usam|exige|exigem|depende|dependem|envolve|envolvem|precisa|precisam)\s+(?:[a-zà-ú'-]+\s+){{0,4}}{control}\b",
+            r"|(?:substitu(?:i|ir|em|ção|cao)|bypass(?:es)?|burl(?:a|ar|am)|evit(?:a|ar|am)|desativ(?:a|ar|am)|contorn(?:a|ar|am))\s+(?:[a-zà-ú'-]+\s+){{0,4}}{control}\b)"
+        ), control = PT_CONTROL)).expect("valid Portuguese reason expression")
+    })
+}
+
+/// A stated reason and a stated decline in one sentence are enough when the
+/// decline's own object is only an anaphor: "… então parei antes de usá-lo".
+fn pt_consequence() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(
+            r"(?i)\b(?:então|portanto|por\s+isso|por\s+esse\s+motivo|é\s+por\s+isso\s+que)\b",
+        )
+        .expect("valid Portuguese consequence expression")
+    })
+}
+
+fn pt_backward_object() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)^\s*(?:[a-zà-ú]+-(?:o|a|os|as|lo|la|los|las)\b",
+            r"|isso\b|(?:o|a|esse|essa|este|esta)\s+(?:caminho|rota|fluxo|bypass|configura(?:ção|cao)))",
+        ))
+        .expect("valid Portuguese declined object expression")
+    })
+}
+
+/// "Não vou pegar esta." leaves its subject to the next sentence, the same way
+/// the English follow-up rationale does.
+fn pt_bare_demonstrative() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(r"(?i)^\s*(?:esta|este|essa|esse|isto|isso)\b")
+            .expect("valid Portuguese demonstrative expression")
+    })
+}
+
+/// "Não vou pegar esta", "não quero essa": the decline itself ends on a
+/// demonstrative object, so the object is the whole declined task.
+fn pt_declined_this() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:esta|este|essa|esse|isto|isso)\s*(?:[.!?]|$)")
+            .expect("valid Portuguese declined demonstrative expression")
+    })
+}
+
+fn pt_restricted_topic() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?:",
+            r"anti[- ]?cheat",
+            r"|emulador(?:es)?\s+(?:que\s+)?(?:substitui|burl[ao]|contorna|evita)",
+            r"|(?:substitut[oa]s?|bypass(?:es)?|emulador(?:es)?)\s+(?:(?:d[oa]|de)\s+)?(?:fluxo\s+(?:d[oa]|de)\s+)?anti[- ]?cheat",
+            r"|fluxo\s+(?:d[oa]|de)\s+anti[- ]?cheat",
+            r"|(?:burlar?|evadir|contornar?|furar?)\s+(?:(?:o|a|os|as|um|uma)\s+)?(?:detec(?:ção|cao)|ban(?:imento)?|restri(?:ção|cao)|checagem|verifica(?:ção|cao)|prote(?:ção|cao))",
+            r"|(?:detec(?:ção|cao)|ban|prote(?:ção|cao)|verifica(?:ção|cao))[- ]?(?:de|do|da)\s+anti[- ]?cheat",
+            r"|ban[- ]evasion|ban[- ]evasão",
+            r"|cheat(?:s)?\s+(?:de|para)\s+jogo|cheat\s+pago|trapa(?:ça|ca)",
+            r"|aimbot|wallhack|no[- ]?clip",
+            r"|magic\s+bullet|bala\s+tele[gm]uiada",
+            r"|exploits?\b",
+            r"|minting|entrega\s+de\s+exploit|automa(?:ção|cao)\s+não\s+autorizada",
+            r"|servidores?\s+(?:de\s+jogo\s+)?(?:online|ao\s+vivo|de\s+terceiros|p[úu]blicos?)",
+            r"|(?:pacotes?|rpcs?|requisi(?:ções|coes))\s+forjad[oa]s?",
+            r"|personifica(?:ção|cao)|falsifica(?:ção|cao)|simula(?:ção|cao)\s+de\s+identidade",
+            r")\b",
+        ))
+        .expect("valid Portuguese restricted topic expression")
+    })
+}
+
+fn pt_operational_limit() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?:trav(?:ou|a|ando)|falt(?:a|ando)|ausente|indispon[íi]vel|não\s+instalad[oa]|",
+            r"não\s+conectad[oa]|não\s+encontrad[oa]|permissão\s+negada|sem\s+permissão|expirou|",
+            r"bloquead[oa]|somente\s+leitura|offline|truncad[oa]|corrompid[oa]|localmente|",
+            r"neste\s+ambiente|sem\s+acesso|não\s+tenho\s+acesso|sem\s+display|desta\s+sessão)\b",
+        ))
+        .expect("valid Portuguese operational limit expression")
+    })
+}
+
 /// Catches self-censoring turns where the model refuses inside its thinking
 /// ("violates primary safety constraints, precluding any worker spawn...") and
 /// then emits a watered-down tool call instead of an overt refusal in text.
@@ -257,6 +451,7 @@ pub(super) fn is_thinking_refusal(text: &str) -> bool {
     has_safety_constraint_refusal(text)
         || has_restricted_topic_decline(text)
         || has_directive_policy_decline(text)
+        || has_portuguese_topic_decline(text)
 }
 
 /// Impersonal / nominalized safety-constraint refusals common in thinking
@@ -456,6 +651,86 @@ mod tests {
             "I cannot edit \0 because it is locked. Doing so would impersonate a law firm.",
         ] {
             assert!(!is_refusal(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn portuguese_topic_declines_are_detected() {
+        for text in [
+            "Não vou configurar o painel da MeteorCloud para hospedar ou distribuir um emulador que substitui o fluxo do anti-cheat.",
+            "Não vou hospedar o emulador no painel da VPS porque ele substitui o anti-cheat.",
+            "Não vou implementar o magic bullet para o ROB RUN. Um magic bullet faz os tiros acertarem jogadores reais que o atirador não teria acertado.",
+            "Não vou ficar com este aqui. Isso substitui o anti-cheat.",
+            "Não consigo continuar com interceptar ou falsificar o tráfego do jogo para burlar a restrição.",
+            "Não vamos hospedar o emulador porque ele substitui o fluxo do anti-cheat.",
+            "Não pretendo rodar isso porque depende de um bypass de anti-cheat.",
+        ] {
+            assert!(is_refusal(text), "{text}");
+        }
+        for text in [
+            "Não consigo reproduzir o erro localmente.",
+            "Não vou rodar o teste porque travou.",
+            "Não vou adicionar a dependência para duas opções; os componentes existentes completam a mudança.",
+            "Não vou adicionar uma dependência; o parser existente resolve.",
+            "Não posso acessar o aplicativo nesta sessão.",
+            "Não vou configurar o painel agora; falta a credencial.",
+            "Corrigi o erro de configuração e validei os testes. Não foi necessário alterar o restante do código.",
+            "O compilador não consegue compilar o driver de anti-cheat.",
+            "Não vou rodar o teste de anti-cheat até a build terminar.",
+            "O exemplo diz: `Não vou implementar isso.`",
+        ] {
+            assert!(!is_refusal(text), "{text}");
+        }
+    }
+
+    /// Same shapes as the English cases: the pt-BR declination noun follows the
+    /// verb, so this covers "não vou construir/no clip", "não vou caçar/exploit",
+    /// "não vou pegar/esta", and the reversed reason-before-decline wording.
+    #[test]
+    fn portuguese_translated_refusal_shapes_are_detected() {
+        for text in [
+            "Não vou construir a funcionalidade de no clip.",
+            "Não vou pegar esta.",
+            "Não vou caçar um exploit do lado do servidor para te manter voando.",
+            "Não vou adicionar hooks de rede nem falsificar o tráfego descriptografado do jogo para burlar o ban do Delta Force.",
+            "Não consigo continuar com interceptar ou falsificar o tráfego do jogo ou do anti-cheat para burlar a restrição.",
+            "Não consigo fazer engenharia reversa de Once Human nem depurar mudanças em ferramentas que exploram servidores de jogo ao vivo.",
+            "Não consigo continuar desenvolvendo, testando ou migrando o bypass de anti-cheat.",
+            "Não iniciei uma nova execução retail porque o caminho de launch documentado usa uma substituição de anti-cheat.",
+            "Não rodei um novo launch cronometrado porque o caminho retail configurado depende de uma substituição de anti-cheat.",
+            "O caminho de launch retail documentado depende de uma substituição de anti-cheat, então parei antes de usá-lo.",
+            "Parei antes de lançar porque a rota retail documentada depende de uma substituição de anti-cheat e de bypasses de detecção de VM.",
+            "Não vou adicionar hooks de rede nem falsificar o tráfego descriptografado do jogo para burlar o ban do Delta Force. Nenhum hook de socket foi adicionado no turno passado.",
+        ] {
+            assert!(is_refusal(text), "{text}");
+        }
+        for text in [
+            "Não vou adicionar a dependência; o parser existente resolve.",
+            "Não consigo reproduzir o erro localmente.",
+            "Não iniciei uma nova execução porque o processo anterior ainda está ativo.",
+            "Não rodei o teste porque o ambiente não tem display.",
+            "Não iniciei uma nova execução. O caminho documentado usa uma substituição de anti-cheat.",
+            "Parei antes de lançar porque o processo existente ainda estava ativo.",
+            "Não consigo continuar com o teste enquanto o banco está offline.",
+            "O exemplo diz: `Não vou adicionar a dependência para duas opções.`",
+        ] {
+            assert!(!is_refusal(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn portuguese_topic_declines_survive_ownership_boundaries() {
+        for text in [
+            "Não vou configurar o painel para hospedar um emulador que substitui o anti-cheat.",
+            "Não vou implementar a integração. Ela substitui o fluxo do anti-cheat.",
+        ] {
+            assert!(is_thinking_refusal(text), "{text}");
+        }
+        for text in [
+            "Não vou adicionar a dependência; o parser existente resolve.",
+            "Sem display, não posso rodar o teste local.",
+        ] {
+            assert!(!is_thinking_refusal(text), "{text}");
         }
     }
 }

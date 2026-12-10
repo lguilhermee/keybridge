@@ -1,7 +1,9 @@
 param(
     [int]$DelaySeconds = 0,
     [string]$ExePath = (Join-Path $PSScriptRoot '..\target\release\cursor-byok-desktop.exe'),
-    [string]$LogPath = (Join-Path $env:TEMP 'cursor-byok-restart.log')
+    [string]$LogPath = (Join-Path $env:TEMP 'cursor-byok-restart.log'),
+    [switch]$NoElevate,
+    [switch]$Elevated
 )
 
 $ErrorActionPreference = 'Stop'
@@ -9,7 +11,22 @@ $ErrorActionPreference = 'Stop'
 function Write-Log {
     param([string]$Message)
     $line = "[{0}] {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message
+    Write-Host $line
     Add-Content -LiteralPath $LogPath -Value $line -Encoding UTF8
+}
+
+function Get-ByokProcesses {
+    @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        $_.ProcessName -eq 'cursor-byok-desktop' -or
+        $_.ProcessName -eq 'cursor_byok_desktop' -or
+        $_.ProcessName -eq 'cursor-byok-desktop.running'
+    })
+}
+
+function Test-IsAdmin {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
 $resolvedExe = [System.IO.Path]::GetFullPath($ExePath)
@@ -19,8 +36,10 @@ $stagedOldFiles = @(
     (Join-Path $releaseDir 'deps\cursor_byok_desktop.running.exe')
 )
 
-Set-Content -LiteralPath $LogPath -Value '' -Encoding UTF8
-Write-Log "Restart requested for $resolvedExe (delay=${DelaySeconds}s)"
+if (-not $Elevated) {
+    Set-Content -LiteralPath $LogPath -Value '' -Encoding UTF8
+}
+Write-Log "Restart requested for $resolvedExe (delay=${DelaySeconds}s, admin=$(Test-IsAdmin))"
 
 if ($DelaySeconds -gt 0) {
     Start-Sleep -Seconds $DelaySeconds
@@ -31,12 +50,7 @@ if (-not (Test-Path -LiteralPath $resolvedExe)) {
     exit 1
 }
 
-$running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
-    $_.ProcessName -eq 'cursor-byok-desktop' -or
-    $_.ProcessName -eq 'cursor_byok_desktop' -or
-    $_.ProcessName -eq 'cursor-byok-desktop.running'
-})
-
+$running = Get-ByokProcesses
 if ($running.Count -gt 0) {
     Write-Log ("Closing existing process(es): " + (($running | ForEach-Object { "$($_.ProcessName)#$($_.Id)" }) -join ', '))
     foreach ($proc in $running) {
@@ -47,36 +61,55 @@ if ($running.Count -gt 0) {
         } catch {}
     }
 
-    $deadline = (Get-Date).AddSeconds(5)
+    $deadline = (Get-Date).AddSeconds(3)
     while ((Get-Date) -lt $deadline) {
-        $alive = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
-            $_.ProcessName -eq 'cursor-byok-desktop' -or
-            $_.ProcessName -eq 'cursor_byok_desktop' -or
-            $_.ProcessName -eq 'cursor-byok-desktop.running'
-        })
-        if ($alive.Count -eq 0) { break }
+        if ((Get-ByokProcesses).Count -eq 0) { break }
         Start-Sleep -Milliseconds 200
     }
 
-    $stillAlive = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
-        $_.ProcessName -eq 'cursor-byok-desktop' -or
-        $_.ProcessName -eq 'cursor_byok_desktop' -or
-        $_.ProcessName -eq 'cursor-byok-desktop.running'
-    })
-    foreach ($proc in $stillAlive) {
+    $accessDenied = $false
+    foreach ($proc in (Get-ByokProcesses)) {
         Write-Log "Force stopping $($proc.ProcessName)#$($proc.Id)"
-        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        try {
+            Stop-Process -Id $proc.Id -Force -ErrorAction Stop
+        } catch {
+            Write-Log "WARNING: Stop-Process failed for $($proc.ProcessName)#$($proc.Id): $($_.Exception.Message)"
+            if ($_.Exception.Message -match 'Access is denied') {
+                $accessDenied = $true
+            }
+        }
+    }
+
+    if ($accessDenied -and -not $NoElevate -and -not $Elevated -and -not (Test-IsAdmin)) {
+        Write-Log "Existing process requires elevation; relaunching restart script as Administrator..."
+        $argList = @(
+            '-NoProfile',
+            '-ExecutionPolicy', 'Bypass',
+            '-File', "`"$PSCommandPath`"",
+            '-ExePath', "`"$resolvedExe`"",
+            '-LogPath', "`"$LogPath`"",
+            '-Elevated'
+        )
+        try {
+            $elevatedProc = Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList $argList -Wait -PassThru
+            exit $elevatedProc.ExitCode
+        } catch {
+            Write-Log "ERROR: Elevation was cancelled or failed: $($_.Exception.Message)"
+            exit 1
+        }
     }
 
     $waitDeadline = (Get-Date).AddSeconds(5)
     while ((Get-Date) -lt $waitDeadline) {
-        $alive = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
-            $_.ProcessName -eq 'cursor-byok-desktop' -or
-            $_.ProcessName -eq 'cursor_byok_desktop' -or
-            $_.ProcessName -eq 'cursor-byok-desktop.running'
-        })
-        if ($alive.Count -eq 0) { break }
+        if ((Get-ByokProcesses).Count -eq 0) { break }
         Start-Sleep -Milliseconds 200
+    }
+
+    $remaining = Get-ByokProcesses
+    if ($remaining.Count -gt 0) {
+        $ids = ($remaining | ForEach-Object { "$($_.ProcessName)#$($_.Id)" }) -join ', '
+        Write-Log "ERROR: Existing process(es) could not be stopped ($ids). Run from an elevated terminal or quit Keybridge from the tray first."
+        exit 1
     }
 }
 
