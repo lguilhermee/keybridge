@@ -1,4 +1,4 @@
-import { claudeModels } from "./models.ts";
+import { claudeModels, MODELS_URL, parseClaudeModels } from "./models.ts";
 import { claudeChannel } from "./channel.ts";
 import {
   anthropicInputSchema,
@@ -9,7 +9,9 @@ import {
   MESSAGES_URL,
 } from "./request.ts";
 import {
+  API_KEY_URL,
   claudeBrowserOAuth,
+  claudeConsoleOAuth,
   credentialImport,
   externalRedirectUri,
   parseClaudeUsage,
@@ -25,6 +27,81 @@ import {
 } from "./resources.ts";
 import type { ProviderContext } from "cursor-byok:provider";
 import type { LlmRequest, ModelEvent } from "cursor-byok:channel";
+import type { ModelSnapshot } from "cursor-byok:model";
+
+const ALL_EFFORTS = {
+  supported: true,
+  low: { supported: true },
+  medium: { supported: true },
+  high: { supported: true },
+  xhigh: { supported: true },
+  max: { supported: true },
+};
+
+/** Models API entry trimmed to the fields discovery reads (shape of `GET /v1/models`). */
+function apiModel(
+  id: string,
+  displayName: string,
+  options: {
+    maxInput?: number;
+    maxOutput?: number;
+    adaptive?: boolean;
+    budget?: boolean;
+    effort?: Record<string, unknown>;
+  } = {},
+) {
+  return {
+    type: "model",
+    id,
+    display_name: displayName,
+    max_input_tokens: options.maxInput ?? 1_000_000,
+    max_tokens: options.maxOutput ?? 128_000,
+    capabilities: {
+      effort: options.effort ?? ALL_EFFORTS,
+      image_input: { supported: true },
+      thinking: {
+        supported: true,
+        types: {
+          adaptive: { supported: options.adaptive ?? true },
+          enabled: { supported: options.budget ?? false },
+        },
+      },
+    },
+    lifecycle: "active",
+  };
+}
+
+const MODELS_RESPONSE = {
+  data: [
+    apiModel("claude-mythos-5-2", "Claude Mythos 5.2"),
+    apiModel("claude-fable-5-2", "Claude Fable 5.2"),
+    apiModel("claude-haiku-5-5", "Claude Haiku 5.5"),
+    apiModel("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+    apiModel("claude-opus-5-5", "Claude Opus 5.5"),
+    apiModel("claude-fable-5-1", "Claude Fable 5.1"),
+    apiModel("claude-opus-5", "Claude Opus 5"),
+    apiModel("claude-sonnet-4-6", "Claude Sonnet 4.6", {
+      budget: true,
+      effort: { ...ALL_EFFORTS, xhigh: { supported: false } },
+    }),
+    apiModel("claude-haiku-4-5-20251001", "Claude Haiku 4.5", {
+      maxInput: 200_000,
+      maxOutput: 64_000,
+      adaptive: false,
+      budget: true,
+      effort: { supported: false },
+    }),
+  ],
+  has_more: false,
+};
+
+const CATALOG = parseClaudeModels(MODELS_RESPONSE);
+
+function catalogModel(id: string): ModelSnapshot {
+  const model = CATALOG.find((entry) => entry.id === id);
+  if (!model) throw new Error(`missing catalog model ${id}`);
+  return model;
+}
 
 function equal(actual: unknown, expected: unknown): void {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -197,6 +274,76 @@ Deno.test("Claude token exchange posts JSON and honours code#state", async () =>
   equal(splitAuthorizationCode("abc"), { code: "abc", state: null });
 });
 
+Deno.test("Console sign-in authorizes on platform.claude.com and mints a workspace API key", async () => {
+  const begun = await claudeConsoleOAuth.begin(
+    { redirectUri: "http://127.0.0.1:54321/callback", state: "state-2", codeChallenge: "c-2" },
+    context(),
+  );
+  const url = new URL(begun.authorizationUrl);
+  equal(url.origin + url.pathname, "https://platform.claude.com/oauth/authorize");
+  equal(url.searchParams.get("scope"), "org:create_api_key user:profile");
+  equal(url.searchParams.get("redirect_uri"), "http://localhost:54321/callback");
+
+  const calls: string[] = [];
+  let keyRequest: { method?: string; headers?: Record<string, string> } | null = null;
+  const draft = await claudeConsoleOAuth.complete(
+    { createdAtMs: Date.now(), state: "state-2", redirectUri: "http://localhost:5/callback" },
+    { code: "console-code", redirectUri: "http://127.0.0.1:5/callback", codeVerifier: "v-2" },
+    context({
+      fetch: async (url, init) => {
+        calls.push(url);
+        if (url === TOKEN_URL) {
+          return {
+            status: 200,
+            headers: {},
+            body: JSON.stringify({
+              access_token: "sk-ant-oat01-console",
+              refresh_token: "sk-ant-ort01-console",
+              expires_in: 3600,
+              scope: "org:create_api_key user:profile",
+            }),
+          };
+        }
+        if (url === API_KEY_URL) {
+          keyRequest = init ?? null;
+          return { status: 200, headers: {}, body: JSON.stringify({ raw_key: "sk-ant-api03-minted" }) };
+        }
+        assert(url === PROFILE_URL, `unexpected URL ${url}`);
+        return {
+          status: 200,
+          headers: {},
+          body: JSON.stringify({
+            account: { email: "user@example.com", uuid: "acct-1" },
+            organization: { uuid: "org-console", name: "Defense Org" },
+          }),
+        };
+      },
+    }),
+  );
+  equal(calls, [TOKEN_URL, API_KEY_URL, PROFILE_URL]);
+  equal(keyRequest!.method, "POST");
+  equal(keyRequest!.headers!.authorization, "Bearer sk-ant-oat01-console");
+  equal(draft[0].key, "claude-console:org-console");
+  const data = draft[0].privateData as Record<string, unknown>;
+  equal(data.apiKey, "sk-ant-api03-minted");
+  equal(data.refreshToken, "sk-ant-ort01-console");
+  equal(data.planLabel, "Anthropic Console (API billing)");
+  equal(data.quota, null);
+  equal(draft[0].state, { status: "ready" });
+});
+
+Deno.test("Console accounts call with x-api-key and without the OAuth beta", async () => {
+  const { headers } = await buildRequest(
+    request(),
+    catalogModel("claude-mythos-5-2"),
+    { ...account(), apiKey: "sk-ant-api03-console" },
+  );
+  equal(headers["x-api-key"], "sk-ant-api03-console");
+  assert(!("authorization" in headers), "Console calls must not send the OAuth token");
+  assert(!headers["anthropic-beta"].includes("oauth-2025-04-20"), "OAuth beta must be omitted");
+  assert(headers["anthropic-beta"].includes("claude-code-20250219"), "Claude Code beta required");
+});
+
 Deno.test("Credential import accepts claudeAiOauth blocks and plain token JSON", async () => {
   const parsed = parseCredentials(JSON.stringify({
     claudeAiOauth: {
@@ -284,8 +431,7 @@ Deno.test("Reset hints extract resumption time from error text", () => {
 Deno.test("Request building injects Claude Code identity and cloaks tool names", async () => {
   const { body, headers, nameMap } = await buildRequest(
     { ...request(), reasoning: { enabled: true, effort: "high" } },
-    "claude-sonnet-5-5",
-    32_000,
+    catalogModel("claude-sonnet-5-5"),
     account(),
   );
   const parsed = JSON.parse(body);
@@ -331,8 +477,7 @@ Deno.test("Request building injects Claude Code identity and cloaks tool names",
 Deno.test("Haiku 4.5 uses budgeted summarized thinking and omits effort", async () => {
   const { body, headers } = await buildRequest(
     { ...request(), maxOutputTokens: 4096, reasoning: { enabled: true, effort: "high" } },
-    "claude-haiku-4-5-20251001",
-    4096,
+    catalogModel("claude-haiku-4-5-20251001"),
     account(),
   );
   const parsed = JSON.parse(body);
@@ -342,6 +487,27 @@ Deno.test("Haiku 4.5 uses budgeted summarized thinking and omits effort", async 
   );
   equal(parsed.thinking, { type: "enabled", budget_tokens: 4095, display: "summarized" });
   assert(!("output_config" in parsed), "Haiku 4.5 does not accept output_config.effort");
+});
+
+Deno.test("Haiku 5.5 uses adaptive thinking and effort from its discovered capabilities", async () => {
+  const { body } = await buildRequest(
+    { ...request(), maxOutputTokens: null, reasoning: { enabled: true, effort: "xhigh" } },
+    catalogModel("claude-haiku-5-5"),
+    account(),
+  );
+  const parsed = JSON.parse(body);
+  equal(parsed.thinking, { type: "adaptive", display: "summarized" });
+  equal(parsed.output_config, { effort: "xhigh" });
+  equal(parsed.max_tokens, 128_000);
+});
+
+Deno.test("Effort levels a model does not support are not sent", async () => {
+  const { body } = await buildRequest(
+    { ...request(), reasoning: { enabled: true, effort: "xhigh" } },
+    catalogModel("claude-sonnet-4-6"),
+    account(),
+  );
+  assert(!("output_config" in JSON.parse(body)), "Sonnet 4.6 rejects xhigh effort");
 });
 
 Deno.test("Tool schemas drop top-level oneOf/anyOf/allOf that Anthropic rejects", () => {
@@ -369,8 +535,8 @@ Deno.test("Tool schemas drop top-level oneOf/anyOf/allOf that Anthropic rejects"
 
 Deno.test("Fast latency requests fast mode only on models that support it", async () => {
   const fast = { ...request(), latency: "fast" as const };
-  for (const model of ["claude-opus-5-5", "claude-opus-5", "claude-fable-5-2"]) {
-    const { body, headers } = await buildRequest(fast, model, null, account());
+  for (const model of ["claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "claude-mythos-5-2"]) {
+    const { body, headers } = await buildRequest(fast, catalogModel(model), account());
     equal(JSON.parse(body).speed, "fast");
     assert(
       headers["anthropic-beta"].includes("fast-mode-2026-02-01"),
@@ -378,7 +544,7 @@ Deno.test("Fast latency requests fast mode only on models that support it", asyn
     );
   }
   for (const model of ["claude-sonnet-5-5", "claude-fable-5-1", "claude-haiku-4-5-20251001"]) {
-    const { body } = await buildRequest(fast, model, null, account());
+    const { body } = await buildRequest(fast, catalogModel(model), account());
     assert(!("speed" in JSON.parse(body)), `${model} rejects speed: "fast"`);
   }
 });
@@ -583,6 +749,59 @@ Deno.test("Provider refreshes an expired token once before the first event", asy
   );
 });
 
+Deno.test("Console accounts mint a new API key when the old one is rejected", async () => {
+  let streams = 0;
+  const result = await claudeChannel.invoke(
+    {
+      model: catalogModel("claude-mythos-5-2"),
+      resource: resource({ ...account(), apiKey: "sk-ant-api03-expired" }),
+      request: request(),
+    },
+    { emit: () => {} },
+    context({
+      fetch: async (url, init) => {
+        equal(url, API_KEY_URL);
+        equal(init?.headers?.authorization, "Bearer sk-ant-oat01-test-token");
+        return { status: 200, headers: {}, body: JSON.stringify({ raw_key: "sk-ant-api03-renewed" }) };
+      },
+      stream: async (_url, init) => {
+        streams++;
+        if (streams === 1) {
+          equal(init?.headers?.["x-api-key"], "sk-ant-api03-expired");
+          return {
+            status: 401,
+            headers: {},
+            lines: lineStream([
+              '{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}',
+            ]),
+          };
+        }
+        equal(init?.headers?.["x-api-key"], "sk-ant-api03-renewed");
+        return {
+          status: 200,
+          headers: {},
+          lines: lineStream([
+            "event: message_start",
+            'data: {"type":"message_start","message":{"usage":{"input_tokens":1}}}',
+            "",
+            "event: message_delta",
+            'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+            "",
+            "event: message_stop",
+            'data: {"type":"message_stop"}',
+            "",
+          ]),
+        };
+      },
+    }),
+  );
+  equal(result.status, "completed");
+  equal(streams, 2);
+  const data = (result as { patch?: { privateData?: Record<string, unknown> } }).patch?.privateData;
+  equal(data?.apiKey, "sk-ant-api03-renewed");
+  assert(typeof data?.apiKeyCreatedAtMs === "number", "renewal time must be recorded");
+});
+
 Deno.test("Provider invalidates the resource on 401 without a refresh token", async () => {
   const result = await claudeChannel.invoke(
     {
@@ -753,23 +972,54 @@ Deno.test("Usage merge takes the max of each token counter", () => {
   equal(merged.totalTokens, 22);
 });
 
-Deno.test("Model catalog exposes the Claude subscription models", async () => {
+Deno.test("Model discovery lists the organization's models from the Models API", async () => {
+  let requested: { url: string; headers: Record<string, string> } | null = null;
   const models = await claudeModels.list(
-    { resource: null },
-    context(),
+    { resource: resource() },
+    context({
+      fetch: (url, init) => {
+        requested = { url, headers: init?.headers ?? {} };
+        return Promise.resolve({ status: 200, headers: {}, body: JSON.stringify(MODELS_RESPONSE) });
+      },
+    }),
   );
+  equal(requested!.url, MODELS_URL);
+  equal(requested!.headers.authorization, "Bearer sk-ant-oat01-test-token");
+  assert(requested!.headers["anthropic-beta"].includes("oauth-2025-04-20"), "oauth beta required");
   const ids = models.map((model) => model.id);
-  assert(ids.includes("claude-opus-5-5"), "opus missing");
-  assert(ids.includes("claude-sonnet-5-5"), "sonnet missing");
-  assert(ids.includes("claude-haiku-4-5-20251001"), "haiku missing");
-  assert(
-    models.every((model) => model.capabilities?.images === true),
-    "all models accept images",
-  );
-  const contextOf = (id: string) => models.find((model) => model.id === id)?.contextWindow;
-  assert(contextOf("claude-opus-5-5") === 1_000_000, "claude-opus-5-5 context window");
-  assert(contextOf("claude-sonnet-5-5") === 1_000_000, "claude-sonnet-5-5 context window");
-  assert(contextOf("claude-haiku-4-5-20251001") === 200_000, "claude-haiku-4-5-20251001 context window");
+  equal(ids, MODELS_RESPONSE.data.map((model) => model.id));
+  const byId = (id: string) => models.find((model) => model.id === id)!;
+  equal(byId("claude-mythos-5-2").displayName, "Claude Mythos 5.2");
+  equal(byId("claude-mythos-5-2").options, {
+    efforts: ["low", "medium", "high", "xhigh", "max"],
+    fast: true,
+  });
+  equal(byId("claude-haiku-5-5").contextWindow, 1_000_000);
+  equal(byId("claude-haiku-5-5").maxOutputTokens, 128_000);
+  equal(byId("claude-sonnet-4-6").options, { efforts: ["low", "medium", "high", "max"] });
+  equal(byId("claude-haiku-4-5-20251001").contextWindow, 200_000);
+  equal(byId("claude-haiku-4-5-20251001").options, undefined);
+  assert(models.every((model) => model.capabilities?.images === true), "all models accept images");
+});
+
+Deno.test("Model discovery requires a Claude account and reports HTTP failures", async () => {
+  let message = "";
+  try {
+    await claudeModels.list({ resource: null }, context());
+  } catch (error) {
+    message = (error as Error).message;
+  }
+  assert(message.includes("add a Claude account"), `unexpected error: ${message}`);
+  try {
+    await claudeModels.list(
+      { resource: resource() },
+      context({ fetch: () => Promise.resolve({ status: 401, headers: {}, body: "expired" }) }),
+    );
+    message = "";
+  } catch (error) {
+    message = (error as Error).message;
+  }
+  assert(message.includes("HTTP 401"), `unexpected error: ${message}`);
 });
 
 Deno.test("Present shows plan, quota windows, and reset grants without credentials", async () => {

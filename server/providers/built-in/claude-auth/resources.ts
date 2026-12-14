@@ -15,10 +15,15 @@ export const RESOURCE_TYPE = "claude-account";
 
 export const CLAUDE_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 export const AUTHORIZE_URL = "https://claude.ai/oauth/authorize";
+/** Claude Code's "Anthropic Console account" login, which bills API usage to a Console organization. */
+export const CONSOLE_AUTHORIZE_URL = "https://platform.claude.com/oauth/authorize";
 export const TOKEN_URL = "https://api.anthropic.com/v1/oauth/token";
 export const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 export const PROFILE_URL = "https://api.anthropic.com/api/oauth/profile";
+/** Mints an API key in the organization's "Claude Code" workspace, as Claude Code does after a Console login. */
+export const API_KEY_URL = "https://api.anthropic.com/api/oauth/claude_cli/create_api_key";
 export const OAUTH_SCOPES = "org:create_api_key user:profile user:inference";
+export const CONSOLE_SCOPES = "org:create_api_key user:profile";
 export const CLAUDE_CLI_VERSION = "2.1.321";
 export const ANTHROPIC_VERSION = "2023-06-01";
 export const OAUTH_BETA = "oauth-2025-04-20";
@@ -30,6 +35,9 @@ const TOKEN_REFRESH_LEAD_MS = 4 * 60 * 60 * 1000;
 const TOKEN_EXPIRING_SOON_MS = 60 * 1000;
 const USAGE_CACHE_TTL_MS = 5 * 60 * 1000;
 const USAGE_429_COOLDOWN_MS = 3 * 60 * 1000;
+const CONSOLE_PLAN_LABEL = "Anthropic Console (API billing)";
+/** Claude Code workspace keys expire after 7 days; mint a replacement a day early. */
+const API_KEY_RENEW_AFTER_MS = 6 * 24 * 60 * 60 * 1000;
 
 export type QuotaWindow = {
   remainingPercent: number;
@@ -56,6 +64,14 @@ export type AccountData = {
   expiresAtMs: number | null;
   scope: string | null;
   displayName: string;
+  /**
+   * Console API key minted in the organization's "Claude Code" workspace. When set, model calls
+   * authenticate with it (API billing, workspace grants such as Defense Access) and the OAuth
+   * tokens only mint replacement keys.
+   */
+  apiKey?: string | null;
+  /** When `apiKey` was minted; Claude Code workspace keys expire after 7 days. */
+  apiKeyCreatedAtMs?: number | null;
   planLabel?: string | null;
   email?: string | null;
   accountUuid?: string | null;
@@ -125,6 +141,55 @@ export function oauthHeaders(token: string, cli = false): Record<string, string>
     "anthropic-beta": OAUTH_BETA,
     "anthropic-version": ANTHROPIC_VERSION,
     "user-agent": `claude-cli/${CLAUDE_CLI_VERSION} (external, ${cli ? "cli" : "sdk-cli"})`,
+  };
+}
+
+/** Credential for Anthropic API calls: the Console API key when present, else the OAuth token. */
+export function apiAuthHeaders(data: AccountData): Record<string, string> {
+  return data.apiKey
+    ? { "x-api-key": data.apiKey }
+    : { authorization: `Bearer ${data.accessToken}` };
+}
+
+/** Exchanges a Console OAuth token for a Claude Code workspace API key (`raw_key`). */
+export async function createApiKey(accessToken: string, context: ProviderContext): Promise<string> {
+  const response = await context.network.fetch(API_KEY_URL, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      "content-type": "application/json",
+      accept: "application/json",
+      "user-agent": `claude-cli/${CLAUDE_CLI_VERSION} (external, cli)`,
+    },
+  });
+  let body: Record<string, unknown> | null = null;
+  try {
+    body = object(JSON.parse(response.body));
+  } catch {
+    body = null;
+  }
+  const key = text(body?.raw_key);
+  if (response.status < 200 || response.status >= 300 || !key) {
+    const detail = text(object(body?.error)?.message ?? body?.error ?? body?.message);
+    throw new Error(
+      detail
+        ? `Claude Console API key creation failed: ${detail}`
+        : `Claude Console API key creation failed (HTTP ${response.status})`,
+    );
+  }
+  return key;
+}
+
+/** Mints a replacement Console API key, renewing the OAuth token first when it has expired. */
+export async function renewApiKey(data: AccountData, context: ProviderContext): Promise<AccountData> {
+  let next = { ...data };
+  if (tokenNeedsRefresh(next, TOKEN_EXPIRING_SOON_MS)) {
+    next = { ...next, ...(await refreshAccessToken(next.refreshToken!, context)) };
+  }
+  return {
+    ...next,
+    apiKey: await createApiKey(next.accessToken, context),
+    apiKeyCreatedAtMs: Date.now(),
   };
 }
 
@@ -450,7 +515,7 @@ export async function quotaExhaustedPatch(
   context?: ProviderContext,
   nowMs = Date.now(),
 ): Promise<ResourcePatch> {
-  const usage = context ? await fetchUsage(data.accessToken, context, true) : null;
+  const usage = context && !data.apiKey ? await fetchUsage(data.accessToken, context, true) : null;
   const baseQuota = usage ?? data.quota ?? null;
   const windowResetMs = quotaCoolingUntil(baseQuota, nowMs);
   const hintResetMs = parseResetHintMs(errorMessage, nowMs);
@@ -495,8 +560,73 @@ export function isClaudeQuotaError(message: string): boolean {
     lower.includes("overloaded");
 }
 
-export const claudeBrowserOAuth: OAuth2AuthorizationCodeAddMethod = {
-  type: "oauth2.authorization-code",
+function authorizationCodeMethod(options: {
+  id: string;
+  displayName: OAuth2AuthorizationCodeAddMethod["displayName"];
+  description: OAuth2AuthorizationCodeAddMethod["description"];
+  authorizeUrl: string;
+  scopes: string;
+  console: boolean;
+}): OAuth2AuthorizationCodeAddMethod {
+  return {
+    type: "oauth2.authorization-code",
+    id: options.id,
+    displayName: options.displayName,
+    description: options.description,
+    callback: { path: "/callback" },
+    async begin(
+      input: { redirectUri: string; state: string; codeChallenge: string },
+      _context: ProviderContext,
+    ): Promise<OAuth2AuthorizationCodeBegin> {
+      const redirectUri = externalRedirectUri(input.redirectUri);
+      const params = new URLSearchParams({
+        code: "true",
+        client_id: CLAUDE_CLIENT_ID,
+        response_type: "code",
+        redirect_uri: redirectUri,
+        scope: options.scopes,
+        code_challenge: input.codeChallenge,
+        code_challenge_method: "S256",
+        state: input.state,
+      });
+      return {
+        session: {
+          createdAtMs: Date.now(),
+          state: input.state,
+          redirectUri,
+        },
+        authorizationUrl: `${options.authorizeUrl}?${params.toString()}`,
+        expiresAtMs: Date.now() + AUTHORIZATION_LIFETIME_MS,
+      };
+    },
+    async complete(
+      sessionValue: JsonValue,
+      input: { code: string; redirectUri: string; codeVerifier: string },
+      context: ProviderContext,
+    ): Promise<ResourceDraft[]> {
+      const session = object(sessionValue);
+      if (
+        typeof session?.createdAtMs === "number" &&
+        Date.now() - session.createdAtMs > AUTHORIZATION_LIFETIME_MS
+      ) {
+        throw new Error("Claude authorization expired. Please try again.");
+      }
+      const state = text(session?.state) ?? "";
+      const redirectUri = text(session?.redirectUri) ?? externalRedirectUri(input.redirectUri);
+      const account = await exchangeAuthorizationCode(
+        input.code,
+        state,
+        redirectUri,
+        input.codeVerifier,
+        context,
+      );
+      const minted = options.console ? await renewApiKey(account, context) : account;
+      return [await buildAccountDraft(minted, context)];
+    },
+  };
+}
+
+export const claudeBrowserOAuth = authorizationCodeMethod({
   id: "claude-browser",
   displayName: {
     "en-US": "Sign in with Claude",
@@ -507,56 +637,27 @@ export const claudeBrowserOAuth: OAuth2AuthorizationCodeAddMethod = {
       "Authorize in your browser to add a Claude subscription account. Repeat to add multiple accounts.",
     "zh-CN": "在浏览器中完成授权以添加 Claude 订阅账号,可重复登录添加多个账号。",
   },
-  callback: { path: "/callback" },
-  async begin(
-    input: { redirectUri: string; state: string; codeChallenge: string },
-    _context: ProviderContext,
-  ): Promise<OAuth2AuthorizationCodeBegin> {
-    const redirectUri = externalRedirectUri(input.redirectUri);
-    const params = new URLSearchParams({
-      code: "true",
-      client_id: CLAUDE_CLIENT_ID,
-      response_type: "code",
-      redirect_uri: redirectUri,
-      scope: OAUTH_SCOPES,
-      code_challenge: input.codeChallenge,
-      code_challenge_method: "S256",
-      state: input.state,
-    });
-    return {
-      session: {
-        createdAtMs: Date.now(),
-        state: input.state,
-        redirectUri,
-      },
-      authorizationUrl: `${AUTHORIZE_URL}?${params.toString()}`,
-      expiresAtMs: Date.now() + AUTHORIZATION_LIFETIME_MS,
-    };
+  authorizeUrl: AUTHORIZE_URL,
+  scopes: OAUTH_SCOPES,
+  console: false,
+});
+
+export const claudeConsoleOAuth = authorizationCodeMethod({
+  id: "claude-console",
+  displayName: {
+    "en-US": "Sign in with Anthropic Console",
+    "zh-CN": "使用 Anthropic Console 登录",
   },
-  async complete(
-    sessionValue: JsonValue,
-    input: { code: string; redirectUri: string; codeVerifier: string },
-    context: ProviderContext,
-  ): Promise<ResourceDraft[]> {
-    const session = object(sessionValue);
-    if (
-      typeof session?.createdAtMs === "number" &&
-      Date.now() - session.createdAtMs > AUTHORIZATION_LIFETIME_MS
-    ) {
-      throw new Error("Claude authorization expired. Please try again.");
-    }
-    const state = text(session?.state) ?? "";
-    const redirectUri = text(session?.redirectUri) ?? externalRedirectUri(input.redirectUri);
-    const account = await exchangeAuthorizationCode(
-      input.code,
-      state,
-      redirectUri,
-      input.codeVerifier,
-      context,
-    );
-    return [await buildAccountDraft(account, context)];
+  description: {
+    "en-US":
+      "Authorize a Console organization like Claude Code's Console login. Calls use API billing in the organization's Claude Code workspace, including workspace grants such as Defense Access models.",
+    "zh-CN":
+      "像 Claude Code 的 Console 登录一样授权 Console 组织。调用使用该组织 Claude Code 工作区的 API 计费,包括 Defense Access 等工作区授权的模型。",
   },
-};
+  authorizeUrl: CONSOLE_AUTHORIZE_URL,
+  scopes: CONSOLE_SCOPES,
+  console: true,
+});
 
 /**
  * Accepts Claude Code .credentials.json, {"claudeAiOauth":{...}}, flat token JSON,
@@ -652,9 +753,10 @@ export async function buildAccountDraft(
     data.orgUuid = profile.orgUuid ?? null;
     data.orgName = profile.orgName ?? null;
   }
-  const plan = profile?.planLabel ?? data.planLabel ?? null;
+  const plan = data.apiKey ? CONSOLE_PLAN_LABEL : profile?.planLabel ?? data.planLabel ?? null;
   data.planLabel = plan;
-  data.quota = await fetchUsage(data.accessToken, context);
+  // Console accounts are billed per API call; the subscription usage endpoint does not apply.
+  data.quota = data.apiKey ? null : await fetchUsage(data.accessToken, context);
   if (data.quota && plan) data.quota.planLabel = plan;
   const isGenericName = !data.displayName || data.displayName === "Claude account";
   if (isGenericName) {
@@ -665,7 +767,7 @@ export async function buildAccountDraft(
   const identity = data.email?.toLowerCase() ?? data.accountUuid ?? data.orgUuid ??
     `token:${(await sha256Hex(data.accessToken)).slice(0, 16)}`;
   return {
-    key: `claude:${identity}`,
+    key: data.apiKey ? `claude-console:${data.orgUuid ?? identity}` : `claude:${identity}`,
     privateData: data as unknown as JsonValue,
     state: quotaState(data.quota),
   };
@@ -744,10 +846,17 @@ export async function refreshAccount(
     }
   }
   const profile = await fetchProfile(data.accessToken, context);
-  const quota = await fetchUsage(data.accessToken, context, true);
+  if (data.apiKey && Date.now() - (data.apiKeyCreatedAtMs ?? 0) >= API_KEY_RENEW_AFTER_MS) {
+    try {
+      Object.assign(data, await renewApiKey(data, context));
+    } catch {
+      // The current key stays in use; the call path re-mints on its first 401.
+    }
+  }
+  const quota = data.apiKey ? null : await fetchUsage(data.accessToken, context, true);
   const nextData: AccountData = {
     ...data,
-    ...(profile?.planLabel ? { planLabel: profile.planLabel } : {}),
+    ...(profile?.planLabel && !data.apiKey ? { planLabel: profile.planLabel } : {}),
     ...(profile?.email ? { email: profile.email } : {}),
     ...(profile?.accountUuid ? { accountUuid: profile.accountUuid } : {}),
     ...(profile?.orgUuid ? { orgUuid: profile.orgUuid } : {}),

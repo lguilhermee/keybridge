@@ -2,6 +2,7 @@ import { defineProvider } from "cursor-byok:provider";
 import { claudeChannel } from "./channel.ts";
 import {
   claudeBrowserOAuth,
+  claudeConsoleOAuth,
   credentialImport,
   presentAccount,
   refreshAccount,
@@ -13,7 +14,7 @@ export default defineProvider({
   resources: [{
     type: RESOURCE_TYPE,
     displayName: { "en-US": "Claude accounts", "zh-CN": "Claude 账号" },
-    add: [claudeBrowserOAuth],
+    add: [claudeBrowserOAuth, claudeConsoleOAuth],
     import: credentialImport,
     present: presentAccount,
     refresh: refreshAccount,

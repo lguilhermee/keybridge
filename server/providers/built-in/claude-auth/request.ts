@@ -5,12 +5,15 @@ import type {
   LlmTool,
   ModelUsage,
 } from "cursor-byok:channel";
+import type { ModelSnapshot } from "cursor-byok:model";
 import {
   ANTHROPIC_VERSION,
+  apiAuthHeaders,
   CLAUDE_CLI_VERSION,
+  OAUTH_BETA,
   type AccountData,
 } from "./resources.ts";
-import { FAST_MODE_MODELS } from "./models.ts";
+import { FAST_MODE_MODELS, modelTraits } from "./models.ts";
 
 export const MESSAGES_URL = "https://api.anthropic.com/v1/messages?beta=true";
 export const REPLAY_KIND = "claude";
@@ -22,13 +25,13 @@ const DEFAULT_THINKING_BUDGET_TOKENS = 16_000;
 const MIN_THINKING_BUDGET_TOKENS = 1_024;
 
 // Claude Code's own chat headers; OAuth subscription tokens are bound to this
-// client identity, so the request must present it end to end.
+// client identity, so the request must present it end to end. The OAuth beta is
+// added only for subscription tokens; Console API keys authenticate without it.
 // `redact-thinking-2026-02-12` is intentionally omitted: Anthropic's API lets
 // that beta override `thinking.display: "summarized"` and strip all thinking
 // text (Claude Code itself strips it whenever `thinking.display` is set).
 const BETA_FLAGS = [
   "claude-code-20250219",
-  "oauth-2025-04-20",
   "interleaved-thinking-2025-05-14",
   "fine-grained-tool-streaming-2025-05-14",
   "context-management-2025-06-27",
@@ -37,21 +40,6 @@ const BETA_FLAGS = [
   "fast-mode-2026-02-01",
   "token-efficient-tools-2026-03-28",
 ];
-
-function supportsAdaptiveThinking(model: string): boolean {
-  const lower = model.toLowerCase();
-  return !lower.includes("haiku") && !lower.includes("claude-3-") &&
-    !lower.startsWith("claude-opus-4-0") && !lower.startsWith("claude-opus-4-1") &&
-    !lower.startsWith("claude-opus-4-5") && !lower.startsWith("claude-sonnet-4-0") &&
-    !lower.startsWith("claude-sonnet-4-5");
-}
-
-function supportsEffort(model: string): boolean {
-  const lower = model.toLowerCase();
-  return !lower.includes("haiku") && !lower.includes("claude-3-") &&
-    !lower.startsWith("claude-opus-4-0") && !lower.startsWith("claude-opus-4-1") &&
-    !lower.startsWith("claude-sonnet-4-0") && !lower.startsWith("claude-sonnet-4-5");
-}
 
 type Block = Record<string, unknown>;
 
@@ -285,8 +273,7 @@ function toolsFromRequest(request: LlmRequest): {
 // these fields reproduce that client's request identity.
 export async function buildRequest(
   request: LlmRequest,
-  model: string,
-  maxOutputTokens: number | null,
+  model: ModelSnapshot,
   account: AccountData,
 ): Promise<{ body: string; headers: Record<string, string>; nameMap: Map<string, string> }> {
   const tokenHash = await sha256Hex(account.accessToken);
@@ -315,9 +302,9 @@ export async function buildRequest(
   markCacheBreakpoint(messages);
   const { tools, nameMap } = toolsFromRequest(request);
 
-  const maxTokens = request.maxOutputTokens ?? maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
+  const maxTokens = request.maxOutputTokens ?? model.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
   const body: Record<string, unknown> = {
-    model,
+    model: model.id,
     system,
     messages,
     max_tokens: maxTokens,
@@ -332,10 +319,11 @@ export async function buildRequest(
     },
   };
   if (tools.length) body.tools = tools;
+  const traits = modelTraits(model);
   if (request.reasoning.enabled) {
-    if (supportsAdaptiveThinking(model)) {
+    if (traits.adaptiveThinking) {
       body.thinking = { type: "adaptive", display: "summarized" };
-    } else if (maxTokens > MIN_THINKING_BUDGET_TOKENS) {
+    } else if (traits.budgetThinking && maxTokens > MIN_THINKING_BUDGET_TOKENS) {
       body.thinking = {
         type: "enabled",
         budget_tokens: Math.max(
@@ -346,19 +334,22 @@ export async function buildRequest(
       };
     }
   }
-  if (request.reasoning.effort && supportsEffort(model)) {
+  if (request.reasoning.effort && traits.efforts.includes(request.reasoning.effort)) {
     body.output_config = { effort: request.reasoning.effort };
   }
-  if (request.latency === "fast" && FAST_MODE_MODELS.has(model)) {
+  if (request.latency === "fast" && FAST_MODE_MODELS.has(model.id)) {
     body.speed = "fast";
   }
 
+  const betas = account.apiKey
+    ? BETA_FLAGS
+    : [BETA_FLAGS[0], OAUTH_BETA, ...BETA_FLAGS.slice(1)];
   const headers: Record<string, string> = {
-    authorization: `Bearer ${account.accessToken}`,
+    ...apiAuthHeaders(account),
     "content-type": "application/json",
     accept: "application/json",
     "anthropic-version": ANTHROPIC_VERSION,
-    "anthropic-beta": BETA_FLAGS.join(","),
+    "anthropic-beta": betas.join(","),
     "anthropic-dangerous-direct-browser-access": "true",
     "user-agent": `claude-cli/${CLAUDE_CLI_VERSION} (external, sdk-cli)`,
     "x-app": "cli",

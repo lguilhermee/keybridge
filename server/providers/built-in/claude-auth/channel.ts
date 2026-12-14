@@ -19,6 +19,7 @@ import {
   isClaudeQuotaError,
   quotaExhaustedPatch,
   refreshAccessToken,
+  renewApiKey,
   RESOURCE_TYPE,
   tokenNeedsRefresh,
   type AccountData,
@@ -276,7 +277,7 @@ export const claudeChannel: ChannelSupport = {
   id: "claude",
   displayName: "Claude",
   description:
-    "Connect to Claude with a Claude Code subscription account. Model calls run inside Keybridge.",
+    "Connect to Claude with a Claude subscription or an Anthropic Console account. Model calls run inside Keybridge.",
   brand: "claude",
   resourceType: RESOURCE_TYPE,
   models: claudeModels,
@@ -294,7 +295,7 @@ export const claudeChannel: ChannelSupport = {
       emitted = true;
       output.emit(event);
     };
-    const secrets = () => [data.accessToken, data.refreshToken ?? ""];
+    const secrets = () => [data.accessToken, data.refreshToken ?? "", data.apiKey ?? ""];
     const redact = (message: string) => {
       for (const secret of secrets()) {
         if (secret) message = message.replaceAll(secret, "[redacted]");
@@ -304,7 +305,8 @@ export const claudeChannel: ChannelSupport = {
 
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        if (tokenNeedsRefresh(data, TOKEN_EXPIRING_SOON_MS)) {
+        // Console accounts call with their API key; the OAuth token only mints replacement keys.
+        if (!data.apiKey && tokenNeedsRefresh(data, TOKEN_EXPIRING_SOON_MS)) {
           try {
             const tokens = await refreshAccessToken(data.refreshToken!, context);
             data = { ...data, ...tokens };
@@ -313,12 +315,7 @@ export const claudeChannel: ChannelSupport = {
             return invalidResource("Claude token refresh failed");
           }
         }
-        const { body, headers, nameMap } = await buildRequest(
-          input.request,
-          input.model.id,
-          input.model.maxOutputTokens ?? null,
-          data,
-        );
+        const { body, headers, nameMap } = await buildRequest(input.request, input.model, data);
         const response = await context.network.stream(MESSAGES_URL, {
           method: "POST",
           headers,
@@ -345,8 +342,12 @@ export const claudeChannel: ChannelSupport = {
         const unauthenticated = status === 401 || kind === "authentication_error";
         if (unauthenticated && !emitted && attempt === 0 && data.refreshToken) {
           try {
-            const tokens = await refreshAccessToken(data.refreshToken, context);
-            data = { ...data, ...tokens };
+            if (data.apiKey) {
+              data = await renewApiKey(data, context);
+            } else {
+              const tokens = await refreshAccessToken(data.refreshToken, context);
+              data = { ...data, ...tokens };
+            }
             dataChanged = true;
             continue;
           } catch (refreshError) {
