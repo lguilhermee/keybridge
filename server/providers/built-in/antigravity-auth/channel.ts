@@ -1379,6 +1379,9 @@ async function streamCloudCode(
 
         const resp = (json.response as Record<string, unknown> | undefined) ?? json;
         if (!resp) continue;
+        // Antigravity 2.40 `GenerateContentResponse.is_keep_alive_ping`: the server holds the
+        // stream open with empty frames that carry no content or final usage.
+        if (resp.isKeepAlivePing === true) continue;
 
         // A blocked prompt carries its reason outside the candidates and often
         // has no candidate at all, so it would otherwise end as a bare stop.

@@ -80,7 +80,7 @@ async function* sse(lines: string[]): AsyncGenerator<string> {
 }
 
 /** JSON names of `google.internal.cloud.code.v1internal.GenerateContentRequest`, from the
- * proto descriptor embedded in Antigravity 2.39's language server. */
+ * proto descriptor embedded in Antigravity 2.40's language server (unchanged since 2.39). */
 const CLOUDCODE_GENERATE_CONTENT_FIELDS = new Set([
   "project",
   "requestId",
@@ -184,6 +184,59 @@ Deno.test("provider parses usage metadata including cachedContentTokenCount as c
         outputTokens: 15,
         totalTokens: 135,
         cacheReadTokens: 80,
+        cacheWriteTokens: null,
+        reasoningTokens: null,
+      },
+    },
+    { type: "done", reason: "stop" },
+  ]);
+});
+
+Deno.test("provider skips Antigravity 2.40 keep-alive ping frames", async () => {
+  const events: ModelEvent[] = [];
+
+  const result = await antigravityChannel.invoke(
+    {
+      model: {
+        id: "gemini-3.7-flash-medium",
+        displayName: "Gemini 3.7 Flash Medium",
+        privateData: {},
+      },
+      resource: snapshot({
+        accessToken: "mock-access-token",
+        refreshToken: "mock-refresh-token",
+        expiresAt: Date.now() + 3600_000,
+        projectId: "test-project-123",
+      }),
+      request: request(),
+    },
+    { emit: (event) => events.push(event) },
+    context({
+      stream: () => ({
+        status: 200,
+        headers: {},
+        lines: sse([
+          'data: {"response":{"isKeepAlivePing":true}}',
+          'data: {"response":{"candidates":[{"content":{"parts":[{"text":"Hello"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2,"totalTokenCount":12}}}',
+          'data: {"response":{"isKeepAlivePing":true,"usageMetadata":{"promptTokenCount":999,"totalTokenCount":999}}}',
+          'data: {"response":{"candidates":[{"finishReason":"STOP"}]}}',
+        ]),
+      }),
+    }),
+  );
+
+  assertEquals(result, { status: "completed" });
+  assertEquals(events, [
+    { type: "text-start" },
+    { type: "text-delta", text: "Hello" },
+    { type: "text-end" },
+    {
+      type: "usage",
+      usage: {
+        inputTokens: 10,
+        outputTokens: 2,
+        totalTokens: 12,
+        cacheReadTokens: null,
         cacheWriteTokens: null,
         reasoningTokens: null,
       },
@@ -1221,8 +1274,8 @@ Deno.test("Antigravity 2.36 Orchestrator models advertise fast mode and filter g
     assertEquals(fast.body.model, orch);
     assertEquals(fast.body.request.serviceTier, "SERVICE_TIER_PRIORITY");
     assertEquals(fast.headers["X-Vertex-AI-LLM-Shared-Request-Type"], "priority");
-    assert(fast.headers["user-agent"]?.includes("antigravity/hub/2.39.0"), "missing 2.39.0 user-agent");
-    assert(fast.headers["user-agent"]?.includes("cl=1038497264"), "missing 2.39.0 changelist");
+    assert(fast.headers["user-agent"]?.includes("antigravity/hub/2.40.0"), "missing 2.40.0 user-agent");
+    assert(fast.headers["user-agent"]?.includes("cl=1042482837"), "missing 2.40.0 changelist");
     if (orch === "gemini-pro-orchestrator-argon") {
       assert(!("toolConfig" in fast.body.request), "Argon orchestrator must omit toolConfig");
     } else {
@@ -1733,7 +1786,7 @@ Deno.test("Antigravity generateImage calls CloudCode image_gen for Nano Banana w
 
   assertEquals(captured.length, 1);
   assert(captured[0].url.endsWith("/v1internal:generateContent"));
-  assert(captured[0].ua.includes("antigravity/hub/2.39.0"));
+  assert(captured[0].ua.includes("antigravity/hub/2.40.0"));
   assertEquals(captured[0].body.model, "gemini-nano-banana-3");
   assertEquals(captured[0].body.requestType, "image_gen");
   for (const key of Object.keys(captured[0].body)) {

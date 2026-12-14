@@ -17,13 +17,13 @@ export const ANTIGRAVITY_ENDPOINTS = [
 ];
 
 const FETCH_AVAILABLE_MODELS_PATH = "/v1internal:fetchAvailableModels";
-// Google gates newer models by this client version: Antigravity 2.39.0 exposes
+// Google gates newer models by this client version: Antigravity 2.40.0 exposes
 // Gemini 4 Neon/Hydrogen/Carbon/Argon, Orchestrator (Neon/Carbon/Argon),
 // Claude 5.5 (1M, including Max thinking tier), and groupedModels.
-// The changelist is the `language_server --stamp` build CL of 2.39.0
-// (`changelist 1038497264`), matching what the real Hub sends.
-const ANTIGRAVITY_HUB_VERSION = "2.39.0";
-const ANTIGRAVITY_HUB_CHANGELIST = "1038497264";
+// The changelist is the `language_server --stamp` build CL of 2.40.0
+// (`changelist 1042482837 with baseline 1040617935`), matching what the real Hub sends.
+const ANTIGRAVITY_HUB_VERSION = "2.40.0";
+const ANTIGRAVITY_HUB_CHANGELIST = "1042482837";
 
 export const ANTIGRAVITY_USER_AGENT =
   `antigravity/hub/${ANTIGRAVITY_HUB_VERSION} (aidev_client; os_type=darwin; arch=arm64; cl=${ANTIGRAVITY_HUB_CHANGELIST})`;
