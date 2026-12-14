@@ -30,6 +30,11 @@ use crate::{
 
 const TUNNEL_STARTUP_TIMEOUT: Duration = Duration::from_secs(45);
 const CLOUDFLARED_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+/// App-owned `cloudflared` config passed via `--config`. Without it, `cloudflared`
+/// loads the user's `~/.cloudflared/config.yml`, whose named-tunnel ingress rules
+/// override `--url` and answer every Quick Tunnel request with their catch-all.
+const QUICK_TUNNEL_CONFIG_NAME: &str = "cloudflared-quick-tunnel.yml";
+const QUICK_TUNNEL_CONFIG: &str = "no-autoupdate: true\n";
 
 /// Public status reported to the desktop UI.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -281,6 +286,19 @@ impl ApiTunnelRuntime {
             }
         };
 
+        let config_path = self.inner.bin_dir.join(QUICK_TUNNEL_CONFIG_NAME);
+        let written = async {
+            tokio::fs::create_dir_all(&self.inner.bin_dir).await?;
+            tokio::fs::write(&config_path, QUICK_TUNNEL_CONFIG).await
+        };
+        if let Err(error) = written.await {
+            self.update_status(generation, &cancellation, |status| {
+                status.state = "failed";
+                status.detail = Some(format!("Failed to write cloudflared config: {error}"));
+            });
+            return;
+        }
+
         let server_cancel = cancellation.clone();
         let router = self.inner.api_router.clone();
         let server_task = tokio::spawn(async move {
@@ -298,8 +316,10 @@ impl ApiTunnelRuntime {
 
         let mut command = tokio::process::Command::new(&binary);
         command
+            .arg("tunnel")
+            .arg("--config")
+            .arg(&config_path)
             .args([
-                "tunnel",
                 "--no-autoupdate",
                 "--protocol",
                 "http2",
