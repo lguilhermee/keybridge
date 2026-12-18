@@ -9,8 +9,6 @@ use crate::{
     Result,
 };
 
-const CLAUDE_OPUS_5_5: &str = "provider:dev.cursorbyok.providers.claude:claude/claude-opus-5-5";
-
 /// A configured model as callers of the external API address it.
 #[derive(Clone)]
 pub(crate) struct ListedModel {
@@ -37,14 +35,23 @@ impl ListedModel {
         format!("[{provider}] {name}")
     }
 
-    /// Whether to request Fast when the client does not choose a speed.
-    /// Claude Opus 5.5 requires separate usage credits for Fast, so it stays opt-in.
+    /// Whether to request Fast when the client does not choose a speed
+    /// (`ModelOptions::provider_default_fast`, parsed from `provider:<provider>:<channel>/<model>`).
     /// Manually configured models set `options.fast = true` only as an opt-in picker
     /// toggle because arbitrary third-party endpoints often reject `service_tier: "priority"`.
     pub fn supports_default_fast(&self) -> bool {
-        self.options.fast
-            && self.internal_id.starts_with("provider:")
-            && self.public_id != CLAUDE_OPUS_5_5
+        if !self.internal_id.starts_with("provider:") {
+            return false;
+        }
+        let Some((provider_id, path)) = self
+            .public_id
+            .strip_prefix("provider:")
+            .and_then(|rest| rest.split_once(':'))
+        else {
+            return false;
+        };
+        let model_id = path.split_once('/').map_or(path, |(_, model)| model);
+        self.options.provider_default_fast(provider_id, model_id)
     }
 }
 
@@ -328,9 +335,9 @@ mod tests {
     }
 
     #[test]
-    fn claude_opus_5_5_defaults_to_standard_and_still_offers_fast() {
+    fn claude_and_swe_2_models_default_to_standard_and_still_offer_fast() {
         let opus = ListedModel {
-            public_id: CLAUDE_OPUS_5_5.into(),
+            public_id: "provider:dev.cursorbyok.providers.claude:claude/claude-opus-5-5".into(),
             internal_id: "provider:dev.cursorbyok.providers.claude/claude/claude-opus-5-5".into(),
             provider_name: "Claude".into(),
             display_name: "Claude Opus 5.5".into(),
@@ -350,9 +357,22 @@ mod tests {
             true
         );
 
+        for public_id in [
+            "provider:dev.cursorbyok.providers.claude:claude/claude-fable-5-2",
+            "provider:dev.cursorbyok.providers.claude:claude/claude-mythos-5-2",
+            "provider:dev.cursorbyok.providers.devin:devin/swe-2",
+            "provider:dev.cursorbyok.providers.devin:devin/swe-2-1",
+        ] {
+            let model = ListedModel {
+                public_id: public_id.into(),
+                ..opus.clone()
+            };
+            assert!(!model.supports_default_fast(), "{public_id}");
+        }
+
         let other_fast_model = ListedModel {
-            public_id: "provider:dev.cursorbyok.providers.claude:claude/claude-fable-5-2".into(),
-            internal_id: "provider:dev.cursorbyok.providers.claude/claude/claude-fable-5-2".into(),
+            public_id: "provider:dev.cursorbyok.providers.devin:devin/claude-opus-5-5".into(),
+            internal_id: "provider:dev.cursorbyok.providers.devin/devin/claude-opus-5-5".into(),
             ..opus
         };
         assert!(other_fast_model.supports_default_fast());

@@ -143,10 +143,7 @@ pub(super) fn to_model_request(
         .filter(|tokens| *tokens > 0)
         .or(model.max_output_tokens);
     if let Some(effort) = effort_override {
-        model_spec.reasoning = ReasoningSpec {
-            enabled: true,
-            effort: Some(effort.to_owned()),
-        };
+        model_spec.reasoning = ReasoningSpec::for_effort(effort);
     }
     let explicit_tier = request
         .configuration
@@ -361,8 +358,10 @@ mod tests {
     #[test]
     fn defaults_to_fast_when_model_supports_fast_and_honors_explicit_standard() {
         let mut fast_provider_model = sample_model();
+        fast_provider_model.public_id =
+            "provider:dev.cursorbyok.providers.codex-auth:codex/gpt-6".into();
         fast_provider_model.internal_id =
-            "provider:dev.cursorbyok.providers.claude-auth/claude/claude-opus-5-5".into();
+            "provider:dev.cursorbyok.providers.codex-auth/codex/gpt-6".into();
         fast_provider_model.options.fast = true;
 
         let mut standard_provider_model = fast_provider_model.clone();

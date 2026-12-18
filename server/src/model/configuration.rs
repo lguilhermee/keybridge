@@ -441,6 +441,19 @@ pub struct ReasoningSpec {
     pub effort: Option<String>,
 }
 
+impl ReasoningSpec {
+    /// Reasoning for an explicit effort level; `none` turns reasoning off.
+    pub fn for_effort(effort: &str) -> Self {
+        if effort.eq_ignore_ascii_case("none") {
+            return Self::default();
+        }
+        Self {
+            enabled: true,
+            effort: Some(effort.to_owned()),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelLatency {

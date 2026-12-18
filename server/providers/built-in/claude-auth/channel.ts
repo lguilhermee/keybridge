@@ -303,6 +303,8 @@ export const claudeChannel: ChannelSupport = {
       return message;
     };
 
+    // Fast mode is an organization-level feature; a Console organization may not have it.
+    let request = input.request;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         // Console accounts call with their API key; the OAuth token only mints replacement keys.
@@ -315,7 +317,7 @@ export const claudeChannel: ChannelSupport = {
             return invalidResource("Claude token refresh failed");
           }
         }
-        const { body, headers, nameMap } = await buildRequest(input.request, input.model, data);
+        const { body, headers, nameMap } = await buildRequest(request, input.model, data);
         const response = await context.network.stream(MESSAGES_URL, {
           method: "POST",
           headers,
@@ -339,6 +341,14 @@ export const claudeChannel: ChannelSupport = {
         );
         const status = error instanceof StreamError ? error.status : 0;
         const kind = error instanceof StreamError ? error.kind : null;
+        if (
+          status === 400 && !emitted && request.latency === "fast" &&
+          /fast mode is not enabled/i.test(message)
+        ) {
+          request = { ...request, latency: "standard" };
+          attempt--;
+          continue;
+        }
         const unauthenticated = status === 401 || kind === "authentication_error";
         if (unauthenticated && !emitted && attempt === 0 && data.refreshToken) {
           try {

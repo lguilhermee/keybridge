@@ -156,7 +156,7 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     difference == 0
 }
 
-/// Splits an effort-tagged external model ID (`<base>@low|medium|high|xhigh|max`),
+/// Splits an effort-tagged external model ID (`<base>@none|low|medium|high|xhigh|max`),
 /// used by harnesses like Antigravity whose model picker encodes thinking effort
 /// via variant model IDs.
 pub(crate) fn split_effort_variant(model_id: &str) -> Option<(&str, &'static str)> {
@@ -165,6 +165,7 @@ pub(crate) fn split_effort_variant(model_id: &str) -> Option<(&str, &'static str
         return None;
     }
     let effort = match suffix.to_ascii_lowercase().as_str() {
+        "none" => "none",
         "low" => "low",
         "medium" => "medium",
         "high" => "high",
@@ -298,10 +299,7 @@ async fn generate(
         parsed.request.model.latency,
     );
     if let Some(effort) = effort_override {
-        parsed.request.model.reasoning = crate::model::ReasoningSpec {
-            enabled: true,
-            effort: Some(effort.to_owned()),
-        };
+        parsed.request.model.reasoning = crate::model::ReasoningSpec::for_effort(effort);
     }
     let session_id = protocol::session_id(&headers, &body);
     match respond(&state, parsed, protocol, fallback, session_id).await {

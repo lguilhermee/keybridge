@@ -1566,7 +1566,7 @@ async fn chat_completions_supports_antigravity_gateway_features() {
         ModelEvent::Done(FinishReason::Stop),
     ]);
     let (status, body) = send(
-        router,
+        router.clone(),
         "POST",
         "/byok/v1/chat/completions",
         Some("secret"),
@@ -1592,6 +1592,29 @@ async fn chat_completions_supports_antigravity_gateway_features() {
     assert_eq!(all[3].model.model_id, all[2].model.model_id);
     assert!(all[3].model.reasoning.enabled);
     assert_eq!(all[3].model.reasoning.effort.as_deref(), Some("xhigh"));
+
+    // Antigravity 2.41's `(None)` effort variant (`@none`) turns reasoning off.
+    protocol.push(vec![
+        ModelEvent::TextDelta("no thinking".into()),
+        ModelEvent::Done(FinishReason::Stop),
+    ]);
+    let (status, body) = send(
+        router,
+        "POST",
+        "/byok/v1/chat/completions",
+        Some("secret"),
+        json!({
+            "model": "work/qwen/model@none",
+            "stream": false,
+            "messages": [{"role": "user", "content": "hi"}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let all = protocol.requests();
+    assert_eq!(all.len(), 5);
+    assert!(!all[4].model.reasoning.enabled);
+    assert_eq!(all[4].model.reasoning.effort, None);
 }
 
 #[tokio::test]

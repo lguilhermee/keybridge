@@ -749,6 +749,46 @@ Deno.test("Provider refreshes an expired token once before the first event", asy
   );
 });
 
+Deno.test("Fast requests fall back to standard speed when the organization lacks fast mode", async () => {
+  const speeds: unknown[] = [];
+  const result = await claudeChannel.invoke(
+    {
+      model: catalogModel("claude-mythos-5-2"),
+      resource: resource({ ...account(), apiKey: "sk-ant-api03-console" }),
+      request: { ...request(), latency: "fast" },
+    },
+    { emit: () => {} },
+    context({
+      stream: async (_url, init) => {
+        speeds.push(JSON.parse(init?.body ?? "{}").speed);
+        if (speeds.length === 1) {
+          return {
+            status: 400,
+            headers: {},
+            lines: lineStream([
+              '{"type":"error","error":{"type":"invalid_request_error","message":"Fast mode is not enabled for your organization. An organization admin must enable this feature."}}',
+            ]),
+          };
+        }
+        return {
+          status: 200,
+          headers: {},
+          lines: lineStream([
+            "event: message_delta",
+            'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}',
+            "",
+            "event: message_stop",
+            'data: {"type":"message_stop"}',
+            "",
+          ]),
+        };
+      },
+    }),
+  );
+  equal(result.status, "completed");
+  equal(speeds, ["fast", undefined]);
+});
+
 Deno.test("Console accounts mint a new API key when the old one is rejected", async () => {
   let streams = 0;
   const result = await claudeChannel.invoke(

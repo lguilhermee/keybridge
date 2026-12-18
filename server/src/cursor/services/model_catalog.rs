@@ -248,13 +248,13 @@ impl PickerOptions {
     }
 
     /// Provider models offer exactly settings declare.
-    fn provider(options: &ModelOptions, provider_id: &str) -> Self {
+    fn provider(model: &ProviderModelDescriptor) -> Self {
+        let options = &model.options;
         Self {
             efforts: options.efforts.clone(),
             default_effort: options.preselected_effort().map(str::to_owned),
             fast: options.fast,
-            // Claude OAuth accounts require extra usage credits for `speed: "fast"`.
-            default_fast: options.fast && provider_id != "dev.cursorbyok.providers.claude",
+            default_fast: options.provider_default_fast(&model.provider_id, &model.model_id),
         }
     }
 }
@@ -894,7 +894,7 @@ fn available_provider_model(model: &ProviderModelDescriptor) -> AvailableModel {
         markdown_content: model.description.clone(),
     };
     let contexts = provider_context_options(model.context_window);
-    let options = PickerOptions::provider(&model.options, &model.provider_id);
+    let options = PickerOptions::provider(model);
     let variants = model_variants(
         &model.id,
         &model.display_name,
@@ -1285,6 +1285,20 @@ mod tests {
             .unwrap();
         assert_eq!(
             claude_default.variant_string_representation.as_deref(),
+            Some("provider:test/channel/family[context=200k,reasoning=low,fast=false]")
+        );
+
+        let mut swe_model = claude_model.clone();
+        swe_model.provider_id = "dev.cursorbyok.providers.devin".into();
+        swe_model.model_id = "swe-2-1".into();
+        let swe = available_provider_model(&swe_model);
+        let swe_default = swe
+            .variants
+            .iter()
+            .find(|variant| variant.is_default_non_max_config == Some(true))
+            .unwrap();
+        assert_eq!(
+            swe_default.variant_string_representation.as_deref(),
             Some("provider:test/channel/family[context=200k,reasoning=low,fast=false]")
         );
     }

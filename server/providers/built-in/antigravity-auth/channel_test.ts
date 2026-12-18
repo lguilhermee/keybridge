@@ -80,7 +80,7 @@ async function* sse(lines: string[]): AsyncGenerator<string> {
 }
 
 /** JSON names of `google.internal.cloud.code.v1internal.GenerateContentRequest`, from the
- * proto descriptor embedded in Antigravity 2.40's language server (unchanged since 2.39). */
+ * proto descriptor embedded in Antigravity 2.41.1's language server (unchanged since 2.39). */
 const CLOUDCODE_GENERATE_CONTENT_FIELDS = new Set([
   "project",
   "requestId",
@@ -1274,8 +1274,8 @@ Deno.test("Antigravity 2.36 Orchestrator models advertise fast mode and filter g
     assertEquals(fast.body.model, orch);
     assertEquals(fast.body.request.serviceTier, "SERVICE_TIER_PRIORITY");
     assertEquals(fast.headers["X-Vertex-AI-LLM-Shared-Request-Type"], "priority");
-    assert(fast.headers["user-agent"]?.includes("antigravity/hub/2.40.0"), "missing 2.40.0 user-agent");
-    assert(fast.headers["user-agent"]?.includes("cl=1042482837"), "missing 2.40.0 changelist");
+    assert(fast.headers["user-agent"]?.includes("antigravity/hub/2.41.1"), "missing 2.41.1 user-agent");
+    assert(fast.headers["user-agent"]?.includes("cl=1044616450"), "missing 2.41.1 changelist");
     if (orch === "gemini-pro-orchestrator-argon") {
       assert(!("toolConfig" in fast.body.request), "Argon orchestrator must omit toolConfig");
     } else {
@@ -1786,7 +1786,7 @@ Deno.test("Antigravity generateImage calls CloudCode image_gen for Nano Banana w
 
   assertEquals(captured.length, 1);
   assert(captured[0].url.endsWith("/v1internal:generateContent"));
-  assert(captured[0].ua.includes("antigravity/hub/2.40.0"));
+  assert(captured[0].ua.includes("antigravity/hub/2.41.1"));
   assertEquals(captured[0].body.model, "gemini-nano-banana-3");
   assertEquals(captured[0].body.requestType, "image_gen");
   for (const key of Object.keys(captured[0].body)) {

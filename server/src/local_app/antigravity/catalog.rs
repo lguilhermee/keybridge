@@ -1,15 +1,16 @@
 //! Builds the `models` block for Antigravity's native gateway configuration.
 //!
-//! Reverse-engineered from Antigravity 2.39.0 and re-verified unchanged in 2.40.0
-//! (`language_server.exe` + Hub `main.js`):
+//! Reverse-engineered from Antigravity 2.39.0 and re-verified in 2.41.1
+//! (`language_server.exe` + the Hub `main.js` embedded in its asset zip):
 //! - `gateway.buildResponseFromAdminModelList` uses two distinct `Model` enum pools:
 //!   1. Built-in `geminimodels` slugs (`gemini-4-neon-{low,medium,high,xhigh}`, etc.) keep their
 //!      built-in `Model` enum and consume **0** custom placeholder slots.
 //!   2. All other model IDs allocate from 32 hardcoded custom placeholder slots (`0x536..0x555`);
 //!      any custom entry beyond 32 is skipped by Antigravity.
-//! - Hub `main.js` (`Vkc`/`Qkc`/`XCd`) collapses sibling entries whose `displayName` shares a base
-//!   and ends in `(Low)`, `(Medium)`, `(High)`, `(XHigh)`, or `(Max)` into a single model row with
-//!   a native right-hand `Thinking effort` submenu, and `/swarm` requires unique display names.
+//! - The Hub model picker collapses sibling entries whose `displayName` shares a base and ends in
+//!   `(None)`, `(Low)`, `(Medium)`, `(High)`, `(XHigh)`, or `(Max)` into a single model row with a
+//!   native right-hand `Thinking effort` submenu (`(None)` since 2.41), and `/swarm` requires
+//!   unique display names.
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
@@ -23,14 +24,14 @@ pub(super) const MAX_GATEWAY_MODELS: usize = 32;
 const DEFAULT_CONTEXT_WINDOW: u64 = 1_000_000;
 const DEFAULT_MAX_OUTPUT_TOKENS: u64 = 128_000;
 
-/// Canonical Antigravity UI thinking effort suffixes (`Nkc`/`Qkc` in Hub `main.js`).
-const ANTIGRAVITY_EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+/// Canonical Antigravity UI thinking effort suffixes, in the Hub's submenu order.
+const ANTIGRAVITY_EFFORTS: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"];
 
 const ANTIGRAVITY_PROVIDER_PREFIX: &str =
     "provider:dev.cursorbyok.providers.antigravity-auth:antigravity/";
 
 /// Built-in Gemini model families recognized by `geminimodels.LookupModelInfo` in
-/// Antigravity 2.40.0 (`language_server.exe`), each backed by its own built-in `Model`
+/// Antigravity 2.41.1 (`language_server.exe`), each backed by its own built-in `Model`
 /// enum values outside the 32 custom gateway placeholder slots.
 #[derive(Clone, Copy)]
 struct BuiltinGeminiFamily {
@@ -274,24 +275,28 @@ pub(super) fn render(
                     used_custom_slots += 1;
                 }
                 let display_name = format!("{base_name} ({})", effort_label(effort));
-                entries.push(json!({
+                let thinking = effort != "none";
+                let mut entry = json!({
                     "modelId": variant_id,
                     "displayName": display_name,
                     "description": description,
                     "provider": agy_provider,
                     "maxTokens": max_tokens,
                     "maxOutputTokens": max_output,
-                    "supportsThinking": true,
-                    "thinkingBudget": effort_thinking_budget(effort),
-                    "supportsThoughtCirculation": true,
+                    "supportsThinking": thinking,
+                    "supportsThoughtCirculation": thinking,
                     "supportsImages": model.images,
-                }));
+                });
+                if thinking {
+                    entry["thinkingBudget"] = json!(effort_thinking_budget(effort));
+                }
+                entries.push(entry);
                 variant_ids.push((effort, variant_id));
             }
             offered_refs.push((model, variant_ids));
         } else {
             let single_effort = chosen_efforts.first().copied();
-            let supports_thinking = single_effort.is_some();
+            let supports_thinking = single_effort.is_some_and(|effort| effort != "none");
             let (wire_id, is_builtin) = variant_wire_id(model, builtin, single_effort, false);
             if !is_builtin {
                 used_custom_slots += 1;
@@ -307,7 +312,7 @@ pub(super) fn render(
                 "supportsThoughtCirculation": supports_thinking,
                 "supportsImages": model.images,
             });
-            if let Some(effort) = single_effort {
+            if let Some(effort) = single_effort.filter(|_| supports_thinking) {
                 entry["thinkingBudget"] = json!(effort_thinking_budget(effort));
             }
             entries.push(entry);
@@ -521,7 +526,7 @@ fn allocate_auto<'a>(candidates: &[PlannedModel<'a>]) -> Vec<PlannedModel<'a>> {
     }
 
     // Pass 2: distribute remaining custom slots round-robin to expand admitted models from 3 -> 4
-    // (and 5 if room remains, exposing `XHigh` and `Max`).
+    // (and further if room remains, exposing `XHigh`, `Max`, and finally `None`).
     let mut remaining = MAX_GATEWAY_MODELS.saturating_sub(used_custom);
     while remaining > 0 {
         let mut progressed = false;
@@ -684,14 +689,15 @@ fn pick_efforts_for_budget(
             })
             .or_else(|| efforts.iter().copied().find(|e| *e == "medium"))
             .or_else(|| efforts.iter().copied().find(|e| *e == "high"))
+            .or_else(|| efforts.iter().copied().find(|e| *e != "none"))
             .unwrap_or(efforts[0]);
         return vec![preferred];
     }
+    // `none` is offered last: it only appears once every thinking tier the budget allows fits.
     let priority: &[&str] = match budget {
-        2 => &["medium", "max", "xhigh", "high", "low"],
-        3 => &["medium", "high", "max", "xhigh", "low"],
-        4 => &["medium", "high", "xhigh", "max", "low"],
-        _ => &ANTIGRAVITY_EFFORTS,
+        2 => &["medium", "max", "xhigh", "high", "low", "none"],
+        3 => &["medium", "high", "max", "xhigh", "low", "none"],
+        _ => &["medium", "high", "xhigh", "max", "low", "none"],
     };
     let mut chosen: Vec<&'static str> = Vec::with_capacity(budget);
     for wanted in priority {
@@ -710,6 +716,7 @@ fn pick_efforts_for_budget(
 
 fn effort_label(effort: &str) -> &'static str {
     match effort {
+        "none" => "None",
         "low" => "Low",
         "medium" => "Medium",
         "high" => "High",
@@ -750,7 +757,7 @@ fn antigravity_provider(model: &PublicModel) -> &'static str {
     }
 }
 
-/// Strips any trailing `(Low|Medium|High|XHigh|Max)` suffix before appending variant labels
+/// Strips any trailing `(None|Low|Medium|High|XHigh|Max)` suffix before appending variant labels
 /// and guarantees unique base names so Antigravity's UI groups cleanly and `/swarm` never
 /// hits display-name ambiguity.
 fn unique_base_name(model: &PublicModel, seen: &mut HashSet<String>) -> String {
@@ -773,7 +780,10 @@ fn strip_effort_parens(name: &str) -> &str {
                 .trim()
                 .to_ascii_lowercase();
             let inside = inside.strip_suffix(" thinking").unwrap_or(&inside).trim();
-            if matches!(inside, "low" | "medium" | "high" | "xhigh" | "max") {
+            if matches!(
+                inside,
+                "none" | "low" | "medium" | "high" | "xhigh" | "extra high" | "max"
+            ) {
                 return trimmed[..open].trim_end();
             }
         }
@@ -801,7 +811,12 @@ fn pick_variant(variants: &[(&'static str, String)], order: &[&str]) -> Option<S
             return Some(id.clone());
         }
     }
-    variants.first().map(|(_, id)| id.clone())
+    // A thinking variant is a better tier/default than the reasoning-off `None` variant.
+    variants
+        .iter()
+        .find(|(effort, _)| *effort != "none")
+        .or_else(|| variants.first())
+        .map(|(_, id)| id.clone())
 }
 
 fn ordered_tier_ids(
@@ -1091,5 +1106,57 @@ mod tests {
             .collect();
         assert_eq!(ids32[0], "refuseless/m-0");
         assert_eq!(ids32[31], "refuseless/m-31");
+    }
+
+    #[test]
+    fn none_effort_becomes_a_reasoning_off_variant_in_the_effort_submenu() {
+        let models = vec![
+            sample("opencode/hy4", "OpenCode", "Hy4", &["none", "high"]),
+            sample(
+                "opencode/gpt-6-luna",
+                "OpenCode",
+                "GPT 6 Luna",
+                &["none", "low", "medium", "high", "xhigh", "max"],
+            ),
+        ];
+
+        let rendered = render(&models, &["opencode/hy4".into()], None);
+        let list = rendered.models_value["list"].as_array().unwrap();
+        let ids: Vec<&str> = list
+            .iter()
+            .map(|e| e["modelId"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["opencode/hy4@none", "opencode/hy4@high"]);
+        assert_eq!(list[0]["displayName"], "[OpenCode] Hy4 (None)");
+        assert_eq!(list[0]["supportsThinking"], false);
+        assert!(list[0].get("thinkingBudget").is_none());
+        assert_eq!(list[1]["supportsThinking"], true);
+        assert_eq!(rendered.models_value["defaultModelId"], "opencode/hy4@high");
+        assert_eq!(
+            rendered.models_value["tiers"]["flashLite"][0],
+            "opencode/hy4@high"
+        );
+
+        let full = render(&models, &["opencode/gpt-6-luna".into()], None);
+        let full_ids: Vec<&str> = full.models_value["list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["modelId"].as_str().unwrap())
+            .collect();
+        assert_eq!(full_ids.first(), Some(&"opencode/gpt-6-luna@none"));
+        assert_eq!(full_ids.last(), Some(&"opencode/gpt-6-luna@max"));
+        assert_eq!(full_ids.len(), 6);
+
+        // With 5 slots the reasoning-off variant is the one left out.
+        let models = &models[1..];
+        assert_eq!(
+            pick_efforts_for_budget(&models[0], &supported_efforts(&models[0]), 5),
+            vec!["low", "medium", "high", "xhigh", "max"]
+        );
+        assert_eq!(
+            strip_effort_parens("[OpenCode] Hy4 (None)"),
+            "[OpenCode] Hy4"
+        );
     }
 }

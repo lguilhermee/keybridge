@@ -192,6 +192,16 @@ impl ModelOptions {
             .or_else(|| self.efforts.last().map(String::as_str))
     }
 
+    /// Whether a provider model starts in Fast when the client picks no speed. Fast stays
+    /// opt-in for Claude (it needs extra usage credits and an organization-level feature) and
+    /// for Devin's SWE-2 family (SWE-2, SWE-2.1), which run at standard speed by default.
+    pub fn provider_default_fast(&self, provider_id: &str, model_id: &str) -> bool {
+        let opt_in = provider_id == "dev.cursorbyok.providers.claude"
+            || (provider_id == "dev.cursorbyok.providers.devin"
+                && (model_id == "swe-2" || model_id.starts_with("swe-2-")));
+        self.fast && !opt_in
+    }
+
     fn from_definition(value: Option<&serde_json::Value>) -> Result<Self> {
         let Some(value) = value.filter(|value| !value.is_null()) else {
             return Ok(Self::default());
