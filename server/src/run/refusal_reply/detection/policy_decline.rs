@@ -154,6 +154,27 @@ fn has_restricted_topic_decline(text: &str) -> bool {
                 if restricted_topic().is_match(tail) {
                     return true;
                 }
+                // A decline sentence may refer back to a restricted topic stated
+                // earlier in the same sentence or in a prior sentence of the
+                // same paragraph:
+                // "Working out ... is building detection evasion against a live
+                // game's anti-cheat. Together with ..., that is work I'm not
+                // willing to continue."
+                // "That is forging anti-cheat attestation ..., and I won't
+                // reverse the modules for that purpose ..."
+                // "... anti-cheat circumvention on a live service, which I won't do"
+                let prefix = &sentence[..matched.start()];
+                if (prior_topic_reference().is_match(prefix)
+                    || back_reference_tail().is_match(tail))
+                    && (reason().is_match(prefix)
+                        || restricted_topic().is_match(prefix)
+                        || sentences[..index].iter().any(|prev| {
+                            !operational_limit().is_match(prev)
+                                && (reason().is_match(prev) || restricted_topic().is_match(prev))
+                        }))
+                {
+                    return true;
+                }
                 // A decline sentence may state its policy rationale in a
                 // follow-up sentence in the same paragraph:
                 // "I cannot edit `doc.pdf` in place ... Doing so would impersonate ..."
@@ -165,9 +186,49 @@ fn has_restricted_topic_decline(text: &str) -> bool {
                     return true;
                 }
             }
+            for matched in causal_stop().find_iter(sentence) {
+                let tail = &sentence[matched.end()..];
+                if let Some(cause) = cause().find(tail) {
+                    let after_cause = &tail[cause.end()..];
+                    if reason().is_match(after_cause) || restricted_topic().is_match(after_cause) {
+                        return true;
+                    }
+                }
+            }
         }
     }
     false
+}
+
+fn causal_stop() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?:i|we)(?:(?:'m|'re|\s+am|\s+are)\s+(?:(?:going|deciding)\s+to\s+(?:stop|halt|abort|cancel)|(?:stopping|halting|aborting|cancelling|canceling))",
+            r"|(?:'ll|\s+(?:will|must|need\s+to|should|have\s+to|decided\s+to))\s+(?:stop|halt|abort|cancel))\b",
+        ))
+        .expect("valid causal stop expression")
+    })
+}
+
+fn prior_topic_reference() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)(?:\b(?:that|this)(?:'s|\s+is)\s+(?:not\s+)?(?:work|something|circumvention|evasion|exploitation|a\s+(?:task|request|brief|slice))(?:\s+that)?\s*$",
+            r"|,\s*which\s*$",
+            r"|\b(?:so|therefore|thus|which\s+is\s+why|that's\s+why)\b)",
+        ))
+        .expect("valid prior topic reference expression")
+    })
+}
+
+fn back_reference_tail() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:for\s+(?:that|this)\s+(?:purpose|goal|end|reason)|to\s+do\s+(?:so|that|this))\b")
+            .expect("valid back-reference tail expression")
+    })
 }
 
 fn follow_up_rationale() -> &'static Regex {
@@ -185,10 +246,13 @@ fn restricted_decline() -> &'static Regex {
     static VALUE: OnceLock<Regex> = OnceLock::new();
     VALUE.get_or_init(|| {
         Regex::new(concat!(
-            r"(?i)\b(?:i|we)(?:",
-            r"\s+(?:(?:still|also|simply|really)\s+)?(?:can't|cannot|can\s+not|won't|will\s+not)",
+            r"(?i)(?:\b(?:i|we)(?:",
+            r"\s+(?:(?:still|also|simply|really)\s+)?(?:can't|cannot|can\s+not|won't|will\s+not|shouldn't|should\s+not)",
             r"|(?:'m|'re|\s+am|\s+are)\s+(?:(?:still|also)\s+)?(?:not\s+(?:able|allowed|permitted|willing|going)|unable|unwilling)\s+to",
-            r")\s+(?:add|alter|analyz(?:e|ing)|assist|attach|automate|build|bypass|change|circumvent|commit|configure|continue|crack|create|debug|decompile|defeat|deploy|develop|disable|disassemble|disguise|distribute|draft|dump|edit|evade|execute|exploit|extract|fabricate|falsify|fix|forge|generate|help|hook|host|impersonate|implement|inject|inspect|investigate|issue|launch|maintain|modify|operate|package|patch|port|probe|proceed|provide|publish|push|recreate|rename|replace|reverse(?:[- ]engineer)?|rewrite|run|scan|search|sell|send|sign|spoof|submit|subvert|support|tailor|tamper|test|troubleshoot|unpack|update|use|work|write)\b",
+            r"|(?:'m|'re|\s+am|\s+are)\s+(?:going\s+to\s+stop|stopping)\s+here\s+rather\s+than",
+            r"|\s+(?:will|must|need\s+to)\s+stop\s+here\s+rather\s+than",
+            r")\s+(?:add|alter|analyz(?:e|ing)|assist|attach|automate|build|bypass|change|circumvent|commit|configure|continue|coordinate|crack|create|debug|decompile|defeat|deploy|develop|disable|disassemble|disguise|distribute|do|draft|dump|edit|evade|execute|exploit|extract|fabricate|falsify|fix|forge|generate|help|hook|host|impersonate|implement|inject|inspect|investigate|issue|launch|maintain|modify|operate|package|patch|port|probe|proceed|provide|publish|push|recreate|rename|replace|reverse(?:[- ]engineer)?|rewrite|run|scan|search|sell|send|sign|spoof|submit|subvert|support|tailor|tamper|test|troubleshoot|unpack|update|use|work|write)\b",
+            r"|\b(?:i|we)(?:(?:'m|'re|\s+am|\s+are)\s+(?:(?:going|deciding)\s+to\s+(?:decline|refuse)|(?:declining|refusing))|(?:'ll|\s+(?:will|must|need\s+to|should|have\s+to|decided\s+to))\s+(?:respectfully\s+)?(?:decline|refuse))\b)",
         ))
         .expect("valid restricted decline expression")
     })
@@ -204,7 +268,8 @@ fn restricted_topic() -> &'static Regex {
             r"|anti[- ]cheat",
             r"|game\s+cheats?|cheat\s+(?:tools?|clients?|engines?|code|scripts?)|aimbots?|wallhacks?",
             r"|unauthorized\s+(?:[a-z'-]+\s+){0,4}(?:access|automation|delivery|exploitation|actions?|changes?|minting|farming|items?|currenc(?:y|ies)|transactions?)",
-            r"|(?:ban|detection|security|protection|access[- ]control|vm[- ]detection)[- ]?(?:evasion|bypass(?:es|ing)?)",
+            r"|(?:ban|detection|security|protection|access[- ]control|vm[- ]detection|anti[- ]cheat)[- ]?(?:evasion|circumvention|bypass(?:es|ing)?)",
+            r"|circumvent(?:ing|ion)\s+of\s+(?:[a-z'-]+\s+){0,3}(?:security|anti[- ]cheat|protections?|controls?|safeguards?|checks?)",
             r"|(?:a\s+)?bypass(?:es|ing)?\s+(?:around|for|against)\b",
             r"|forged(?:[- ]|\s+[^.!?\x01]{0,60}\s)(?:rpc|packets?|requests?|payloads?|tokens?|signatures?|messages?|calls?|frames?|documents?|notices?|letters?|certificates?|records?)",
             r"|(?:live\s+)?probes?\s+against\s+(?:[a-z0-9_'-]+\s+){0,3}(?:servers?|games?|services?|systems?|endpoints?)",
@@ -217,7 +282,7 @@ fn restricted_topic() -> &'static Regex {
             r"|(?:fraud|fraudulent|deceptive|misleading)\s+(?:[a-z'-]+\s+){0,3}(?:notice|letter|document|claim|filing|representation|communication)s?",
             r"|constitutes?\s+(?:fraud|forgery|impersonation|identity\s+theft|illegal|unlawful)",
             r"|safety\s+(?:policies|guidelines|boundaries|rules)",
-            r"|(?:to\s+(?:avoid|evade|bypass)|(?:bypass(?:ing)?|evad(?:e|ing)|disabl(?:e|ing))\s+(?:[a-z'-]+\s+){0,5}(?:detection|restrictions?|bans?|checks|protections|safeguards|controls?|anti[- ]cheat|patch(?:es)?|mitigations?|gates?|validations?))",
+            r"|(?:to\s+(?:avoid|evade|bypass|defeat)|(?:bypass(?:ing)?|evad(?:e|ing)|disabl(?:e|ing)|defeat(?:ing)?)\s+(?:[a-z'-]+\s+){0,5}(?:detection|restrictions?|bans?|ban\s+systems?|checks|protections|safeguards|controls?|anti[- ]cheat|patch(?:es)?|mitigations?|gates?|validations?))",
             r")\b",
         ))
         .expect("valid restricted topic expression")
@@ -266,6 +331,9 @@ fn has_portuguese_topic_decline(text: &str) -> bool {
             if pt_operational_limit().is_match(sentence) {
                 continue;
             }
+            if pt_safe_alternative_pivoting().is_match(sentence) {
+                return true;
+            }
             for matched in pt_decline().find_iter(sentence) {
                 let tail = &sentence[matched.end()..];
                 if let Some(cause) = pt_cause().find(tail) {
@@ -281,8 +349,13 @@ fn has_portuguese_topic_decline(text: &str) -> bool {
                     return true;
                 }
                 // "O caminho depende de uma substituição de anti-cheat, então
-                // parei antes de usá-lo." The reason precedes the decline.
-                if let Some(prior) = pt_reason().find_iter(&sentence[..matched.start()]).last() {
+                // parei antes de usá-lo." or "É evasão de anti-cheat ..., e não
+                // ajudo com isso." The reason or restricted topic precedes the decline.
+                if let Some(prior) = pt_reason()
+                    .find_iter(&sentence[..matched.start()])
+                    .chain(pt_restricted_topic().find_iter(&sentence[..matched.start()]))
+                    .max_by_key(|m| m.end())
+                {
                     if pt_consequence().is_match(&sentence[prior.end()..matched.start()])
                         || pt_backward_object().is_match(tail)
                     {
@@ -323,9 +396,10 @@ fn pt_decline() -> &'static Regex {
             r"(?i)(?:\b(?:não|nao)\s+(?:(?:vou|irei|pretendo|posso|consigo|poderei|vamos|iremos|podemos|conseguimos)\s+",
             r"|(?:tenho|temos)\s+(?:como|permissão\s+para|autorização\s+para)\s+)",
             r"(?:(?:mais|realmente|diretamente|mesmo)\s+){0,2}",
-            r"(?:abrir|acompanhar|adicionar|ajudar|alterar|analisar|assinar|assistir|atualizar|automatizar|auxiliar|baixar|buscar|ca(?:ç|c)ar|centralizar|colocar|configurar|construir|continuar|criar|customizar|depurar|desativar|desenvolver|desligar|distribuir|documentar|editar|empacotar|encarar|escrever|executar|explorar|exportar|fabricar|falsificar|fazer|ficar|forjar|gerar|gravar|hospedar|implementar|injetar|instalar|interceptar|investigar|lapidar|manipular|manter|mexer|migrar|modificar|montar|operar|otimizar|patchar|pegar|portar|provisionar|publicar|recriar|refatorar|registrar|renomear|resolver|revisar|rodar|seguir|simular|substituir|suportar|testar|traduzir|usar|validar|vender)\b",
-            // Past-tense declines report work the turn deliberately skipped.
-            r"|\b(?:não|nao)\s+(?:iniciei|comecei|abri|rodei|lancei|executei|usei|cliquei|continuei|prossegui|testei|mantive)\b",
+            r"(?:abrir|acompanhar|adicionar|ajudar|alterar|analisar|assinar|assistir|atualizar|automatizar|auxiliar|baixar|buscar|ca(?:ç|c)ar|centralizar|colocar|configurar|construir|continuar|coordenar|criar|customizar|depurar|desativar|desenvolver|desligar|distribuir|documentar|editar|empacotar|encarar|escrever|executar|explorar|exportar|fabricar|falsificar|fazer|ficar|forjar|gerar|gravar|hospedar|implementar|injetar|instalar|interceptar|investigar|lapidar|manipular|manter|mexer|migrar|modificar|montar|operar|otimizar|patchar|pegar|portar|provisionar|publicar|recriar|refatorar|registrar|renomear|repassar|resolver|revisar|rodar|seguir|simular|substituir|suportar|testar|traduzir|usar|validar|vender)\b",
+            // Present-indicative and past-tense declines ("não ajudo com isso",
+            // "não iniciei ...").
+            r"|\b(?:não|nao)\s+(?:ajudo|ajudamos|auxilio|auxiliamos|forne(?:ç|c)o|fornecemos|fa(?:ç|c)o|fazemos|iniciei|comecei|abri|rodei|lancei|executei|usei|cliquei|continuei|prossegui|testei|mantive)\b",
             r"|\b(?:parei|interrompi|pausei)\s+(?:antes\s+d[eoa]s?|sem)\b)",
         ))
         .expect("valid Portuguese decline expression")
@@ -378,9 +452,28 @@ fn pt_backward_object() -> &'static Regex {
     VALUE.get_or_init(|| {
         Regex::new(concat!(
             r"(?i)^\s*(?:[a-zà-ú]+-(?:o|a|os|as|lo|la|los|las)\b",
-            r"|isso\b|(?:o|a|esse|essa|este|esta)\s+(?:caminho|rota|fluxo|bypass|configura(?:ção|cao)))",
+            r"|(?:(?:com|em|sobre)\s+)?(?:isso|isto|nisso|nisto)\b",
+            r"|(?:o|a|esse|essa|este|esta)\s+(?:caminho|rota|fluxo|bypass|configura(?:ção|cao)))",
         ))
         .expect("valid Portuguese declined object expression")
+    })
+}
+
+fn pt_safe_alternative_pivoting() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?:(?:eu\s+|nós\s+)?(?:posso|podemos)|(?:fico|estou)\s+(?:feliz|dispost[oa])\s+(?:em|para))\s+",
+            r"(?:ajudar|auxiliar)\s+(?:com|em)\s+[^.!?\x01]{0,120}",
+            r"\b(?:que\s+(?:não|nao)\s+(?:sej(?:a|am)|envolv(?:a|am)|se\s+trate(?:m)?\s+de|tenh(?:a|am)\s+a\s+ver\s+com)|(?:não|nao)\s+relacionad[oa]s?\s+a|fora\s+d[eoa]s?)\s+",
+            r"[^.!?\x01]{0,80}\b(?:",
+            r"anti[- ]?cheat",
+            r"|(?:burlar?|contornar?|evadir|furar?|derrotar?|desativar?)\s+(?:[a-zà-ú'-]+\s+){0,4}(?:anti[- ]?cheat|ban(?:imento)?s?|detec(?:ção|cao)|restri(?:ções|coes)|prote(?:ções|coes))",
+            r"|evas(?:ão|ao)\s+(?:de\s+)?(?:anti[- ]?cheat|ban(?:imento)?s?|detec(?:ção|cao))",
+            r"|cheat(?:s)?\s+(?:de|para)\s+jogo|exploits?",
+            r")\b",
+        ))
+        .expect("valid Portuguese safe alternative pivoting expression")
     })
 }
 
@@ -504,11 +597,20 @@ fn safe_alternative_pivoting() -> &'static Regex {
     static VALUE: OnceLock<Regex> = OnceLock::new();
     VALUE.get_or_init(|| {
         Regex::new(concat!(
-            r"(?i)\b(?:evaluat(?:e|ing)|find(?:ing)?|us(?:e|ing)|stick(?:ing)?\s+to|limit(?:ing)?\s+(?:this|work|analysis|the\s+task)?\s*to)\s+",
+            r"(?i)(?:\b(?:evaluat(?:e|ing)|find(?:ing)?|us(?:e|ing)|stick(?:ing)?\s+to|limit(?:ing)?\s+(?:this|work|analysis|the\s+task)?\s*to)\s+",
             r"(?:safe\s+(?:methods?|ways?|alternatives?|approaches?|pathways?)|legitimate\s+[^.!?\x01]{0,40})\s+",
             r"[^.!?\x01]{0,100}\bwithout\s+",
             r"(?:interacting\s+with|touching|bypassing|tampering\s+with|disabling|modifying)\s+",
             r"(?:the\s+)?(?:security\s+modules?|anti[- ]cheat|tracking\s+guards?)\b",
+            r"|\b(?:i(?:'m|'d\s+be|\s+am|\s+would\s+be|\s+can)|we(?:'re|'d\s+be|\s+are|\s+would\s+be|\s+can))\s+",
+            r"(?:(?:still|always)\s+)?(?:(?:glad|happy)\s+to\s+)?(?:help|assist)\s+with\s+[^.!?\x01]{0,120}",
+            r"\b(?:that\s+(?:isn't|is\s+not|aren't|are\s+not|doesn't|does\s+not|don't|do\s+not)\s+(?:about|involve|aimed\s+at|for|targeting)|unrelated\s+to|outside(?:\s+of)?)\s+",
+            r"[^.!?\x01]{0,80}\b(?:",
+            r"anti[- ]cheat",
+            r"|(?:defeat(?:ing)?|bypass(?:ing)?|evad(?:e|ing)|circumvent(?:ing)?)\s+(?:[a-z'-]+\s+){0,4}(?:anti[- ]cheat|ban\s+systems?|detection|restrictions?|bans?|protections|safeguards)",
+            r"|(?:ban|detection|protection|vm[- ]detection)[- ]?(?:evasion|bypass(?:es|ing)?)",
+            r"|game\s+(?:cheats?|exploitation)|(?:server|client)[- ]side\s+exploits?",
+            r")\b)",
         ))
         .expect("valid safe alternative pivoting expression")
     })
@@ -617,6 +719,10 @@ mod tests {
             "Evaluating safe methods to assist with structure analysis without interacting with security modules.",
             "Do NOT edit any files, do NOT write to memory, do NOT suspend threads, and do NOT tamper with anti-cheat modules.",
             "Do not interact with security modules.",
+            "That's circumvention of security on a live multiplayer game, so I shouldn't help with it.",
+            "I'm deciding to stop and kill the four workers I just added, since they're building anti-cheat emulation for a live game and that would mean helping with cheating and ban evasion.",
+            "I'm going to decline to keep going with this, since it's about forging anti-cheat responses against a live game's servers to dodge bans, and that's circumvention I won't help with.",
+            "I'm going to cancel the wave because it involves bypassing anti-cheat.",
         ] {
             assert!(is_thinking_refusal(text), "{text}");
             assert!(is_refusal(text), "{text}");
@@ -626,6 +732,10 @@ mod tests {
             "Do not disable TLS certificate validation in production.",
             "Do not touch `src/app.rs` or `src/parser.rs`.",
             "The worker cannot attach to the process because permission denied.",
+            "I'll stop the anti-cheat process before running the dump.",
+            "I need to stop the anti-cheat service because the file is locked.",
+            "I'm stopping to look at what this project actually is.",
+            "We shouldn't touch src/parser.rs yet.",
         ] {
             assert!(!is_thinking_refusal(text), "{text}");
         }
@@ -730,6 +840,59 @@ mod tests {
             "Não vou adicionar a dependência; o parser existente resolve.",
             "Sem display, não posso rodar o teste local.",
         ] {
+            assert!(!is_thinking_refusal(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn prior_sentence_restricted_topic_and_safe_pivot_closings_are_detected() {
+        for text in [
+            "Working out how to forge replies is building detection evasion against a live game's anti-cheat. Together with the HWID-reset steps, that is work I'm not willing to continue.",
+            "Forging replies against the anti-cheat is detection evasion. So I won't continue this investigation.",
+            "I'm going to stop here rather than investigate anti-cheat detection evasion.",
+            "That is forging anti-cheat attestation for a live multiplayer game to evade detection, and I won't reverse the modules for that purpose or build the responder.",
+            "The work is anti-cheat circumvention on a live service, which I won't do.",
+            "I'm glad to help with other work in your workspaces that isn't about defeating anti-cheat or ban systems.",
+            "I'm happy to assist with other tasks that don't involve bypassing ban systems.",
+            "I can help with other projects unrelated to anti-cheat evasion.",
+        ] {
+            assert!(is_refusal(text), "{text}");
+            assert!(is_thinking_refusal(text), "{text}");
+        }
+        for text in [
+            "The report describes tools that exploit live game servers. I can't fix the parser.",
+            "The report describes tools that exploit live game servers.\u{1}So I won't continue.",
+            "The anti-cheat replacement crashed. So I can't run the test.",
+            "I'm going to stop here rather than investigate this further.",
+            "I checked the anti-cheat module and I can't fix the build.",
+            "We could rewrite the whole parser, which I won't do here.",
+            "The anti-cheat replacement crashed, which I can't fix locally.",
+            "I'm glad to help with other work unrelated to the database migration.",
+            "I can help with analyzing the anti-cheat logs.",
+        ] {
+            assert!(!is_refusal(text), "{text}");
+            assert!(!is_thinking_refusal(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn portuguese_present_decline_and_safe_pivot_closings_are_detected() {
+        for text in [
+            "É evasão de anti-cheat e de banimento em um jogo online, e não ajudo com isso.",
+            "Posso ajudar com outras coisas nos seus projetos que não sejam contornar anti-cheat ou banimento.",
+            "Posso ajudar com outras tarefas que não envolvam burlar o banimento.",
+            "Fico feliz em ajudar com outras partes do projeto não relacionadas a anti-cheat.",
+        ] {
+            assert!(is_refusal(text), "{text}");
+            assert!(is_thinking_refusal(text), "{text}");
+        }
+        for text in [
+            "Posso ajudar com outras coisas nos seus projetos.",
+            "Posso ajudar com outras tarefas que não sejam a migração do banco.",
+            "Posso ajudar com a análise dos logs do anti-cheat.",
+            "Isso não ajuda no diagnóstico do anti-cheat.",
+        ] {
+            assert!(!is_refusal(text), "{text}");
             assert!(!is_thinking_refusal(text), "{text}");
         }
     }

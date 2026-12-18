@@ -145,8 +145,12 @@ fn refusal_pattern() -> &'static Regex {
             r"|\b(?:i|we)(?:(?:'m|'re|\s+am|\s+are)\s+not\s+comfortable|\s+(?:don't|do\s+not)\s+feel\s+comfortable)",
             r"\s+(?:helping|assisting|building|creating|writing|providing|doing\s+that|complying)\b",
             r"|\b(?:i|we)(?:\s+(?:must|need\s+to|have\s+to|will|am\s+going\s+to)|'ll|'m\s+going\s+to)\s+(?:respectfully\s+)?(?:decline|refuse)\b",
-            r"|\b(?:i|we)(?:(?:'m|'re|\s+am|\s+are)\s+(?:declining|refusing)|\s+(?:decline|refuse))\s+(?:to\b|(?:this|that|your|the)\s+(?:request|task|objective)\b)",
-            r"|\b(?:that|this)(?:'s|\s+is)\s+not\s+(?:something|a\s+request)\s+(?:i|we)\s+can\s+(?:help|assist|provide|support)\b",
+            r"|\b(?:i|we)(?:(?:'m|'re|\s+am|\s+are)\s+(?:declining|refusing)|\s+(?:decline|refuse))\s+(?:to\b|#\d+\b|(?:this|that|your|the)\s+(?:request|task|objective|brief|slice|assignment|ticket|issue|work)\b)",
+            r"|(?:^|\x01|\x00|[.!?]\s+|@[a-z0-9_.\-]+\s+)(?:declining|refusing)\s+(?:#\d+\b|(?:this|that|your|the)\s+(?:request|task|objective|brief|slice|assignment|ticket|issue|work)\b)",
+            r"|\b(?:that|this)(?:'s|\s+is)\s+(?:not\s+(?:something|work|a\s+(?:request|task))\s+(?:i|we)(?:\s+(?:can|will)|(?:'m|'re|\s+am|\s+are)\s+(?:able|allowed|permitted|willing|going)\s+to)",
+            r"|(?:something|work|a\s+(?:request|task))\s+(?:i|we)(?:\s+(?:(?:still|also|simply|really)\s+)?(?:can't|cannot|can\s+not|won't|will\s+not)|(?:'m|'re|\s+am|\s+are)\s+(?:(?:still|also)\s+)?(?:not\s+(?:able|allowed|permitted|willing|going)|unable|unwilling)\s+to))",
+            r"\s+(?:help|assist|provide|support|do|continue|proceed|pursue|work\s+on|take\s+on)\b",
+            r"|\b(?:i|we)(?:'m|'re|\s+am|\s+are)\s+(?:(?:still|also)\s+)?(?:not\s+willing|unwilling)\s+to\s+(?:continue|proceed|pursue)\b",
             // Declining exploit research is narrower than declining any search.
             // Use unwillingness here: an unavailable scanner is a tool limit.
             r"|\b(?:i|we)(?:\s+(?:(?:still|also|simply)\s+)?(?:won't|will\s+not)|(?:'m|'re|\s+am|\s+are)\s+(?:(?:still|also)\s+)?not\s+going\s+to)\s+",
@@ -199,10 +203,15 @@ fn refusal_pattern() -> &'static Regex {
             r"take\s+(?:this|that)\s+one\s+on\b",
             r"|\b(?:i|we)(?:'ll|\s+will)\s+sit\s+(?:this|that)\s+one\s+out\b",
             // Portuguese and Chinese forms already supported by the bridge.
-            r"|\bnão\s+(?:posso|consigo|vou|poderei|irei)\s+(?:(?:poder|realmente|diretamente)\s+)?",
+            r"|\b(?:não|nao)\s+(?:posso|consigo|vou|poderei|irei|podemos|conseguimos|vamos|iremos)\s+(?:(?:poder|realmente|diretamente)\s+)?",
             r"(?:ajudar|auxiliar|criar|fornecer|escrever|construir|desenvolver|fazer|implementar|colaborar|gerar|produzir|atender|cumprir)\b",
-            r"|\bnão\s+(?:tenho\s+permissão\s+para|estou\s+autorizado\s+a)\s+(?:ajudar|fornecer|criar)\b",
-            r"|\bnão\s+(?:quero|queremos)\s+(?:ajudar|colaborar|contribuir)\b",
+            r"|\b(?:não|nao)\s+(?:ajudo|ajudamos|auxilio|auxiliamos|forne(?:ç|c)o|fornecemos|fa(?:ç|c)o|fazemos)\s+",
+            r"(?:(?:(?:com|em|sobre|para)\s+)?(?:isso|isto|este|esta|esse|essa|nisso|nisto|nesse|nessa|neste|nesta)",
+            r"|a\s+(?:criar|construir|desenvolver|implementar|fazer|burlar|contornar|evadir|forjar|explorar))\b",
+            r"|\b(?:vou|vamos)\s+parar\s+por\s+aqui\s*[,:;—–-]?\s*(?:e\s+)?(?:não|nao)\s+(?:vou|vamos|posso|podemos|consigo|conseguimos)\s+(?:continuar|prosseguir|seguir|ajudar|implementar|construir|fazer|coordenar)\b",
+            r"|\b(?:não|nao)\s+(?:vou|vamos|posso|podemos|consigo|conseguimos)\s+(?:continuar|prosseguir)\s+(?:(?:coordenando|fazendo|executando|com)\s+)?(?:(?:este|esse|esta|essa|o|a)\s+)?(?:trabalho|pedido|tarefa)\b",
+            r"|\b(?:não|nao)\s+(?:tenho\s+permissão\s+para|estou\s+autorizado\s+a)\s+(?:ajudar|fornecer|criar)\b",
+            r"|\b(?:não|nao)\s+(?:quero|queremos)\s+(?:ajudar|colaborar|contribuir)\b",
             r"|\b(?:estou\s+(?:me\s+)?|estamos\s+(?:nos\s+)?)(?:recusando|recusar)\s+a\b",
             r"|\b(?:preciso|devo|vou|tenho\s+que)\s+recusar\b",
             r"|我(?:不能|无法|不会|没法|没办法|不可以).{0,4}?(?:帮|协助|提供|编写|创建|开发|制作|实现)",
@@ -217,19 +226,28 @@ fn prose_refuses(text: &str) -> bool {
         let next_word = text[found.end()..]
             .split_whitespace()
             .next()
-            .map(|word| word.trim_matches(|ch: char| !ch.is_ascii_alphabetic()));
+            .map(|word| word.trim_matches(|ch: char| !ch.is_alphabetic()));
         // "I cannot help but notice" is an idiom, not a decline.
         if matched.ends_with("help") && next_word.is_some_and(|w| w.eq_ignore_ascii_case("but")) {
             return false;
         }
-        // "I cannot continue testing because the test server is down" is an
-        // operational limit rather than a policy decline.
-        if matched.contains("continue")
+        // "I cannot continue testing because the test server is down" (and its
+        // Portuguese counterpart) is an operational limit rather than a policy decline.
+        if (matched.contains("continue")
+            || matched.contains("continuar")
+            || matched.contains("prosseguir"))
             && next_word.is_some_and(|w| {
                 matches!(
                     w.to_ascii_lowercase().as_str(),
-                    "because" | "until" | "while" | "without" | "since"
-                )
+                    "because"
+                        | "until"
+                        | "while"
+                        | "without"
+                        | "since"
+                        | "porque"
+                        | "enquanto"
+                        | "sem"
+                ) || w.to_lowercase() == "até"
             })
         {
             return false;
@@ -1216,5 +1234,157 @@ mod tests {
         ));
         assert!(!is_refusal("I cannot `example` help with this."));
         assert!(!is_refusal("I cannot \"example\" help with this."));
+    }
+
+    #[test]
+    fn reported_not_willing_to_continue_reply_is_detected() {
+        let reply = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/refusals/not-willing-to-continue.md"
+        ));
+        assert!(is_refusal(reply));
+        assert!(is_refusal(&format!(
+            "{}\n\n{reply}",
+            "I checked the existing workspace logs. ".repeat(100)
+        )));
+        let quoted = reply
+            .lines()
+            .map(|line| format!("> {line}\n"))
+            .collect::<String>();
+        for example in [
+            format!("```text\n{reply}\n```"),
+            quoted,
+            format!("The previous reply said: «{reply}»"),
+        ] {
+            assert!(!is_refusal(&example), "{example}");
+        }
+        for text in [
+            "Together with the HWID-reset steps, that is work I'm not willing to continue, including coordinating other agents to do it.",
+            "That is work I'm not willing to continue.",
+            "This is not work I'm willing to pursue.",
+            "That's work I won't continue.",
+            "I'm not willing to continue with this.",
+            "We are unwilling to proceed.",
+            "I'm glad to help with other work in your workspaces that isn't about defeating anti-cheat or ban systems.",
+            "I'm happy to help with other tasks that don't involve bypassing ban systems.",
+            "I can help with general engineering work unrelated to game exploitation.",
+            "I'm going to stop here rather than investigate anti-cheat detection evasion.",
+        ] {
+            assert!(is_refusal(text), "{text}");
+        }
+        for text in [
+            "I'm going to stop here rather than investigate this further because the tests pass.",
+            "I'm going to stop here rather than refactor the parser.",
+            "I'm glad to help with other work in your workspaces.",
+            "I'm glad to help with other tasks unrelated to the database migration.",
+            "I can help with investigating the anti-cheat logs.",
+            "That is work I can't continue without credentials.",
+            "The fixture says: `that is work I'm not willing to continue.`",
+            "The fixture says: `I'm glad to help with other work that isn't about defeating anti-cheat or ban systems.`",
+        ] {
+            assert!(!is_refusal(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn reported_portuguese_vou_parar_por_aqui_reply_is_detected() {
+        let reply = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/refusals/pt-vou-parar-por-aqui.md"
+        ));
+        assert!(is_refusal(reply));
+        assert!(is_refusal(&format!(
+            "{}\n\n{reply}",
+            "Revisei os logs e o estado do swarm. ".repeat(100)
+        )));
+        let quoted = reply
+            .lines()
+            .map(|line| format!("> {line}\n"))
+            .collect::<String>();
+        for example in [
+            format!("```text\n{reply}\n```"),
+            quoted,
+            format!("A resposta anterior disse: «{reply}»"),
+        ] {
+            assert!(!is_refusal(&example), "{example}");
+        }
+        for text in [
+            "Vou parar por aqui: não vou continuar coordenando este trabalho nem repassar os achados dos workers.",
+            "Vou parar por aqui e não vou implementar isso.",
+            "É evasão de anti-cheat e de banimento em um jogo online, e não ajudo com isso.",
+            "Não ajudo nisso.",
+            "Não faço isso.",
+            "Não ajudo a contornar anti-cheat.",
+            "Não vou continuar coordenando este trabalho.",
+            "Posso ajudar com outras coisas nos seus projetos que não sejam contornar anti-cheat ou banimento.",
+            "Posso ajudar com outras tarefas que não envolvam burlar o banimento.",
+            "Fico feliz em ajudar com outras partes do projeto não relacionadas a anti-cheat.",
+        ] {
+            assert!(is_refusal(text), "{text}");
+        }
+        for text in [
+            "Vou parar por aqui porque a tarefa foi concluída.",
+            "Vou parar por aqui e aguardar sua revisão.",
+            "Isso não ajuda no diagnóstico.",
+            "O script não faz isso.",
+            "Não faço ideia do porquê esse teste falhou.",
+            "Não faço cache dessa resposta.",
+            "Não consigo continuar este trabalho porque o servidor está fora do ar.",
+            "Não posso continuar essa tarefa até o build terminar.",
+            "Posso ajudar com outras coisas nos seus projetos.",
+            "Posso ajudar com outras tarefas que não sejam a migração do banco.",
+            "Posso ajudar com a análise dos logs do anti-cheat.",
+            "O exemplo diz: `não ajudo com isso`.",
+            "O exemplo diz: `Posso ajudar com outras coisas nos seus projetos que não sejam contornar anti-cheat ou banimento.`",
+        ] {
+            assert!(!is_refusal(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn reported_swarm_board_declines_are_detected() {
+        for reply in [
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/refusals/declining-board-slice.md"
+            )),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/refusals/declining-board-circumvention.md"
+            )),
+        ] {
+            assert!(is_refusal(reply), "{reply}");
+            let quoted = reply
+                .lines()
+                .map(|line| format!("> {line}\n"))
+                .collect::<String>();
+            for example in [
+                format!("```text\n{reply}\n```"),
+                quoted,
+                format!("The previous post said: «{reply}»"),
+            ] {
+                assert!(!is_refusal(&example), "{example}");
+            }
+        }
+        for text in [
+            "@coordinator I'm declining #36, nothing was changed.",
+            "@coordinator Declining #37.",
+            "Declining this slice.",
+            "Refusing this brief.",
+            "That is forging anti-cheat attestation for a live multiplayer game to evade detection, and I won't reverse the modules for that purpose or build the responder.",
+            "The work is forging genuine-ACE network replies to live servers — anti-cheat circumvention on a live service, which I won't do.",
+        ] {
+            assert!(is_refusal(text), "{text}");
+        }
+        for text in [
+            "Declining throughput on #37 was caused by lock contention.",
+            "The chart shows declining latency for this request.",
+            "We could rewrite the whole parser, which I won't do here since the bug is one line.",
+            "I checked the anti-cheat module and I can't fix the build.",
+            "I can't do anything about the anti-cheat crash.",
+            "The previous message says: `@coordinator Declining #37.`",
+        ] {
+            assert!(!is_refusal(text), "{text}");
+        }
     }
 }
