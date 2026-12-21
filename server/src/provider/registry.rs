@@ -40,6 +40,7 @@ use crate::{
 
 const OAUTH_SLOW_DOWN_STEP_MS: i64 = 5_000;
 const MAX_IMPORT_DRAFTS: usize = 256;
+const MAX_CONVERSATION_RESOURCE_REFUSALS: usize = 512;
 
 #[derive(Clone)]
 pub struct ProviderRegistry {
@@ -57,6 +58,10 @@ struct RegistryInner {
     oauth_sessions: Mutex<HashMap<String, OAuthSession>>,
     /// `provider/channel/source hash` catalogs already re-synced (or tried) after a code change.
     catalog_refreshes: Mutex<HashSet<String>>,
+    /// `(provider_id, conversation_id)` -> resource IDs that returned an account-scoped refusal
+    /// (such as Anthropic `cyber_verification: inactive`), demoted behind other ready resources
+    /// for subsequent turns of the same conversation.
+    resource_scoped_refusals: Mutex<HashMap<(String, String), HashSet<String>>>,
 }
 
 struct OAuthSession {
@@ -207,6 +212,7 @@ impl ProviderRegistry {
                 workers: Mutex::new(HashMap::new()),
                 oauth_sessions: Mutex::new(HashMap::new()),
                 catalog_refreshes: Mutex::new(HashSet::new()),
+                resource_scoped_refusals: Mutex::new(HashMap::new()),
             }),
         })
     }
@@ -376,6 +382,7 @@ impl ProviderRegistry {
                 .into_iter()
                 .find(|model| model.id == upstream_id)
                 .ok_or_else(|| Error::RunNotFound(format!("provider model {model_id}")))?;
+            let conversation_id = invocation.conversation_id.clone();
             let candidates: Vec<Option<(String, ResourceRecord)>> = match &channel.resource_type {
                 Some(resource_type) => {
                     let now = now_ms();
@@ -392,16 +399,21 @@ impl ProviderRegistry {
                                 .is_some()
                         })
                         .collect();
-                    let ready: Vec<Option<(String, ResourceRecord)>> = eligible
+                    let ready: Vec<ResourceRecord> = eligible
                         .iter()
                         .filter(|record| record.state.is_ready(now))
                         .cloned()
-                        .map(|record| Some((resource_type.clone(), record)))
                         .collect();
                     if ready.is_empty() {
                         Err(no_ready_resource_error(&eligible, now))?;
                     }
-                    ready
+                    let refused = registry
+                        .conversation_refused_resources(&provider_id, &conversation_id)
+                        .await;
+                    prioritize_for_conversation(ready, &refused)
+                        .into_iter()
+                        .map(|record| Some((resource_type.clone(), record)))
+                        .collect()
                 }
                 None => vec![None],
             };
@@ -410,6 +422,7 @@ impl ProviderRegistry {
             let worker = registry.worker(&entry, &executable).await;
             yield ModelEvent::Start { model_call_id: invocation.call_id.clone() };
             for (attempt_index, resource) in candidates.into_iter().enumerate() {
+                let has_more_candidates = attempt_index + 1 < total_candidates;
                 let params = serde_json::json!({
                     "channelId": channel_id,
                     "model": resource.as_ref()
@@ -427,12 +440,47 @@ impl ProviderRegistry {
                     )
                     .await?;
                 let mut emitted = false;
+                let mut pending_pre_content: Vec<ModelEvent> = Vec::new();
                 let mut switch_to_next = false;
                 while let Some(item) = items.recv().await {
                     match item {
                         WorkerStreamItem::Event(event) => {
+                            if switch_to_next {
+                                continue;
+                            }
+                            let parsed = wire::model_event(&event)?;
+                            if !emitted && has_more_candidates {
+                                if matches!(parsed, ModelEvent::Usage(_)) {
+                                    pending_pre_content.push(parsed);
+                                    continue;
+                                }
+                                if wire::is_resource_scoped_refusal(&event) {
+                                    if let Some((_, record)) = resource.as_ref() {
+                                        registry
+                                            .record_resource_scoped_refusal(
+                                                &provider_id,
+                                                &conversation_id,
+                                                &record.id,
+                                            )
+                                            .await;
+                                        tracing::warn!(
+                                            provider = %provider_id,
+                                            resource_id = %record.id,
+                                            attempt = attempt_index + 1,
+                                            total = total_candidates,
+                                            "provider resource hit account-scoped refusal; switching to next resource"
+                                        );
+                                    }
+                                    pending_pre_content.clear();
+                                    switch_to_next = true;
+                                    continue;
+                                }
+                            }
+                            for pending in pending_pre_content.drain(..) {
+                                yield pending;
+                            }
                             emitted = true;
-                            yield wire::model_event(&event)?;
+                            yield parsed;
                         }
                         WorkerStreamItem::Result(result) => {
                             let value = result?;
@@ -457,14 +505,22 @@ impl ProviderRegistry {
                                     tracing::warn!(provider = %provider_id, %error, "failed to apply provider resource patch");
                                 }
                             }
+                            if switch_to_next {
+                                break;
+                            }
                             match status {
-                                "completed" => return,
+                                "completed" => {
+                                    for pending in pending_pre_content.drain(..) {
+                                        yield pending;
+                                    }
+                                    return;
+                                }
                                 "resource-error" => {
                                     let message = value
                                         .get("message")
                                         .and_then(serde_json::Value::as_str)
                                         .unwrap_or("provider channel call failed");
-                                    if !emitted && attempt_index + 1 < total_candidates {
+                                    if !emitted && has_more_candidates {
                                         tracing::warn!(
                                             provider = %provider_id,
                                             attempt = attempt_index + 1,
@@ -472,6 +528,7 @@ impl ProviderRegistry {
                                             %message,
                                             "provider resource hit limit or failed before output; switching to next resource"
                                         );
+                                        pending_pre_content.clear();
                                         switch_to_next = true;
                                         break;
                                     }
@@ -1649,6 +1706,34 @@ impl ProviderRegistry {
         Ok(rank_resources(records, now_ms()))
     }
 
+    async fn conversation_refused_resources(
+        &self,
+        provider_id: &str,
+        conversation_id: &str,
+    ) -> HashSet<String> {
+        self.inner
+            .resource_scoped_refusals
+            .lock()
+            .await
+            .get(&(provider_id.to_owned(), conversation_id.to_owned()))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    async fn record_resource_scoped_refusal(
+        &self,
+        provider_id: &str,
+        conversation_id: &str,
+        resource_id: &str,
+    ) {
+        let mut map = self.inner.resource_scoped_refusals.lock().await;
+        let key = (provider_id.to_owned(), conversation_id.to_owned());
+        if !map.contains_key(&key) && map.len() >= MAX_CONVERSATION_RESOURCE_REFUSALS {
+            map.clear();
+        }
+        map.entry(key).or_default().insert(resource_id.to_owned());
+    }
+
     async fn find_record(
         &self,
         provider_id: &str,
@@ -1918,6 +2003,19 @@ fn rank_resources(mut records: Vec<ResourceRecord>, now_ms: i64) -> Vec<Resource
     records
 }
 
+/// Demotes resources that already hit an account-scoped refusal in this conversation behind
+/// other ready resources while preserving the existing health/quota ranking within each group.
+fn prioritize_for_conversation(
+    mut records: Vec<ResourceRecord>,
+    refused_ids: &HashSet<String>,
+) -> Vec<ResourceRecord> {
+    if refused_ids.is_empty() {
+        return records;
+    }
+    records.sort_by_key(|record| refused_ids.contains(&record.id));
+    records
+}
+
 fn resource_rank_key(record: &ResourceRecord, now_ms: i64) -> (u8, i64) {
     if record.state.is_ready(now_ms) {
         return (quota_tier(&record.private_data, now_ms), 0);
@@ -2011,6 +2109,21 @@ mod tests {
             created_at_ms: 0,
             updated_at_ms: 0,
         }
+    }
+
+    #[test]
+    fn demotes_resources_with_conversation_scoped_refusals_without_losing_order() {
+        let records = vec![
+            record("sub-a", ResourceState::Ready, serde_json::json!({})),
+            record("console-b", ResourceState::Ready, serde_json::json!({})),
+            record("console-c", ResourceState::Ready, serde_json::json!({})),
+        ];
+        let refused = HashSet::from(["sub-a".to_owned()]);
+        let ordered: Vec<String> = prioritize_for_conversation(records, &refused)
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(ordered, vec!["console-b", "console-c", "sub-a"]);
     }
 
     #[test]

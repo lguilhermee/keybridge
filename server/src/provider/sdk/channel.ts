@@ -102,7 +102,18 @@ export type ModelEvent =
    * The model's explicit signal that it declines to answer on policy grounds. Emit it instead of
    * failing the call or ending it as a normal answer; `category` is the upstream's policy label.
    */
-  | { type: "done"; reason: "refusal"; category: string | null; explanation: string | null };
+  | {
+    type: "done";
+    reason: "refusal";
+    category: string | null;
+    explanation: string | null;
+    /**
+     * True when the refusal is tied to the selected resource's entitlements (such as Anthropic's
+     * `cyber_verification.type === "inactive"`), so the host can try another ready resource for
+     * the same model before falling back.
+     */
+    resourceScoped?: boolean;
+  };
 
 export type ChannelOutput = {
   emit(event: ModelEvent): void;

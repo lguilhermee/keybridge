@@ -1,6 +1,6 @@
 //! Builds the `models` block for Antigravity's native gateway configuration.
 //!
-//! Reverse-engineered from Antigravity 2.39.0 and re-verified in 2.41.1
+//! Reverse-engineered from Antigravity 2.39.0 and re-verified in 2.42.0
 //! (`language_server.exe` + the Hub `main.js` embedded in its asset zip):
 //! - `gateway.buildResponseFromAdminModelList` uses two distinct `Model` enum pools:
 //!   1. Built-in `geminimodels` slugs (`gemini-4-neon-{low,medium,high,xhigh}`, etc.) keep their
@@ -31,8 +31,10 @@ const ANTIGRAVITY_PROVIDER_PREFIX: &str =
     "provider:dev.cursorbyok.providers.antigravity-auth:antigravity/";
 
 /// Built-in Gemini model families recognized by `geminimodels.LookupModelInfo` in
-/// Antigravity 2.41.1 (`language_server.exe`), each backed by its own built-in `Model`
+/// Antigravity 2.42.0 (`language_server.exe`), each backed by its own built-in `Model`
 /// enum values outside the 32 custom gateway placeholder slots.
+/// Note: `gemini-helium` is not in Antigravity 2.42.0's local `geminimodels` map yet, so it
+/// consumes custom placeholder slots and is deliberately omitted here.
 #[derive(Clone, Copy)]
 struct BuiltinGeminiFamily {
     id: &'static str,
@@ -73,7 +75,27 @@ const BUILTIN_GEMINI_FAMILIES: &[BuiltinGeminiFamily] = &[
         efforts: &["low", "high"],
     },
     BuiltinGeminiFamily {
+        id: "gemini-3.5-flash-lite",
+        efforts: &[],
+    },
+    BuiltinGeminiFamily {
+        id: "gemini-3.1-flash-lite",
+        efforts: &[],
+    },
+    BuiltinGeminiFamily {
         id: "gemini-3.1-flash-lite-preview",
+        efforts: &[],
+    },
+    BuiltinGeminiFamily {
+        id: "gemini-3-flash",
+        efforts: &[],
+    },
+    BuiltinGeminiFamily {
+        id: "gemini-2.5-pro",
+        efforts: &[],
+    },
+    BuiltinGeminiFamily {
+        id: "gemini-2.5-flash",
         efforts: &[],
     },
     BuiltinGeminiFamily {
@@ -396,9 +418,21 @@ fn candidate_models<'a>(
         }
     }
 
+    let mut free_builtins: Vec<&PublicModel> = Vec::new();
     let mut group_order: Vec<String> = Vec::new();
     let mut groups: HashMap<String, Vec<&PublicModel>> = HashMap::new();
+    let mut claimed_builtin: HashSet<&'static str> = HashSet::new();
     for model in models {
+        let builtin =
+            builtin_family_for(model, models).filter(|family| claimed_builtin.insert(family.id));
+        let efforts = supported_efforts(model);
+        // Free built-in Gemini models consume 0 custom placeholder slots; keep them out of the
+        // per-provider round-robin so they never push a provider's non-builtin models (such as
+        // `gemini-helium`) behind other providers' later depths.
+        if custom_slot_cost(builtin, &efforts) == 0 {
+            free_builtins.push(model);
+            continue;
+        }
         let key = model.provider_name.trim().to_ascii_lowercase();
         if let Some(bucket) = groups.get_mut(&key) {
             bucket.push(model);
@@ -409,6 +443,7 @@ fn candidate_models<'a>(
     }
 
     let mut interleaved = Vec::with_capacity(models.len());
+    interleaved.extend(free_builtins);
     let mut depth = 0usize;
     loop {
         let mut progressed = false;
@@ -802,7 +837,10 @@ fn is_lite_tier(model: &PublicModel) -> bool {
 }
 
 fn is_fast_tier(model: &PublicModel) -> bool {
-    has_token(model, &["flash", "hydrogen", "fast", "sonnet", "mini"])
+    has_token(
+        model,
+        &["flash", "hydrogen", "helium", "fast", "sonnet", "mini"],
+    )
 }
 
 fn pick_variant(variants: &[(&'static str, String)], order: &[&str]) -> Option<String> {
@@ -1158,5 +1196,94 @@ mod tests {
             strip_effort_parens("[OpenCode] Hy4 (None)"),
             "[OpenCode] Hy4"
         );
+    }
+
+    #[test]
+    fn gemini_helium_is_not_starved_by_free_builtin_google_models_in_auto_mode() {
+        let mut models = Vec::new();
+        for i in 0..4 {
+            models.push(sample(
+                &format!("refuseless/m-{i}"),
+                "Refuseless",
+                &format!("Refuseless {i}"),
+                &["medium", "high", "max"],
+            ));
+        }
+        for i in 0..4 {
+            models.push(sample(
+                &format!("claude/m-{i}"),
+                "Claude",
+                &format!("Claude {i}"),
+                &["medium", "high", "max"],
+            ));
+        }
+        models.push(sample(
+            "codex/gpt-6",
+            "Codex",
+            "GPT-6",
+            &["medium", "high", "max"],
+        ));
+        models.push(sample(
+            "devin/swe-2-1",
+            "Devin",
+            "SWE-2.1",
+            &["medium", "high", "max"],
+        ));
+        models.push(sample(
+            "devin/swe-2",
+            "Devin",
+            "SWE-2",
+            &["medium", "high", "max"],
+        ));
+        models.push(sample(
+            "gemini-4-neon",
+            "Google",
+            "Gemini 4 Neon",
+            &["low", "medium", "high", "xhigh"],
+        ));
+        models.push(sample(
+            "gemini-4-carbon",
+            "Google",
+            "Gemini 4 Carbon",
+            &["low", "medium", "high"],
+        ));
+        models.push(sample(
+            "gemini-helium",
+            "Google",
+            "Gemini Helium",
+            &["low", "medium", "high", "xhigh"],
+        ));
+        models.push(sample(
+            "gemini-4-hydrogen",
+            "Google",
+            "Gemini 4 Hydrogen",
+            &["low", "medium", "high", "xhigh"],
+        ));
+        models.push(sample(
+            "opencode/ds",
+            "OpenCode",
+            "DeepSeek",
+            &["low", "high", "max"],
+        ));
+
+        let rendered = render(&models, &[], None);
+        assert!(rendered.used_slots <= MAX_GATEWAY_MODELS);
+        let ids: Vec<&str> = rendered.models_value["list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["modelId"].as_str().unwrap())
+            .collect();
+        assert!(ids.contains(&"gemini-4-neon-high"));
+        assert!(ids.contains(&"gemini-helium@medium"));
+        assert!(ids.contains(&"gemini-helium@high"));
+        assert!(ids.contains(&"gemini-helium@xhigh"));
+        let flash: Vec<&str> = rendered.models_value["tiers"]["flash"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert!(flash.contains(&"gemini-helium@medium"));
     }
 }

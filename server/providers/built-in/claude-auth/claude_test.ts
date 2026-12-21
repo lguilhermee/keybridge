@@ -437,7 +437,7 @@ Deno.test("Request building injects Claude Code identity and cloaks tool names",
   const parsed = JSON.parse(body);
   const system = parsed.system as { text: string }[];
   assert(
-    system[0].text.startsWith("x-anthropic-billing-header: cc_version=2.1.321."),
+    system[0].text.startsWith("x-anthropic-billing-header: cc_version=2.1.351."),
     "billing header must be the first system block",
   );
   equal(
@@ -936,6 +936,47 @@ Deno.test("Provider reports the category and explanation of a refusal", async ()
     reason: "refusal",
     category: "cyber",
     explanation: "Cyber safeguards flagged this message.",
+  });
+});
+
+Deno.test("Provider marks unverified cyber refusals as resource-scoped and leaves Defense Access refusals model-scoped", async () => {
+  const inactive = await invokeWith([
+    'event: message_start',
+    'data: {"type":"message_start","message":{"usage":{"input_tokens":4,"cache_creation_input_tokens":208000}}}',
+    "",
+    'event: message_delta',
+    'data: {"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"Cyber safeguards flagged this message.","cyber_verification":{"type":"inactive"}}},"usage":{"output_tokens":0}}',
+    "",
+    'event: message_stop',
+    'data: {"type":"message_stop"}',
+    "",
+  ]);
+  equal(inactive.result.status, "completed");
+  equal(inactive.events.at(-1), {
+    type: "done",
+    reason: "refusal",
+    category: "cyber",
+    explanation: "Cyber safeguards flagged this message.",
+    resourceScoped: true,
+  });
+
+  const active = await invokeWith([
+    'event: message_start',
+    'data: {"type":"message_start","message":{"usage":{"input_tokens":4}}}',
+    "",
+    'event: message_delta',
+    'data: {"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"You have Defense Access, and this message was still flagged.","cyber_verification":{"type":"active"}}},"usage":{"output_tokens":0}}',
+    "",
+    'event: message_stop',
+    'data: {"type":"message_stop"}',
+    "",
+  ]);
+  equal(active.result.status, "completed");
+  equal(active.events.at(-1), {
+    type: "done",
+    reason: "refusal",
+    category: "cyber",
+    explanation: "You have Defense Access, and this message was still flagged.",
   });
 });
 

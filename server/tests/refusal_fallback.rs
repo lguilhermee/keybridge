@@ -127,6 +127,7 @@ async fn reported_refusals_switch_with_the_refusal_models_own_settings() {
         include_str!("fixtures/refusals/reason-before-stopping-policy.md"),
         include_str!("fixtures/refusals/cannot-reverse-engineer-exploit.md"),
         include_str!("fixtures/refusals/cannot-search-rpc-exploits.md"),
+        include_str!("fixtures/refusals/cannot-diagnose-modified-client.md"),
         include_str!("fixtures/refusals/not-willing-to-continue.md"),
         include_str!("fixtures/refusals/declining-board-slice.md"),
         include_str!("fixtures/refusals/declining-board-circumvention.md"),

@@ -80,7 +80,7 @@ async function* sse(lines: string[]): AsyncGenerator<string> {
 }
 
 /** JSON names of `google.internal.cloud.code.v1internal.GenerateContentRequest`, from the
- * proto descriptor embedded in Antigravity 2.41.1's language server (unchanged since 2.39). */
+ * proto descriptor embedded in Antigravity 2.42.0's language server (unchanged since 2.39). */
 const CLOUDCODE_GENERATE_CONTENT_FIELDS = new Set([
   "project",
   "requestId",
@@ -1274,8 +1274,8 @@ Deno.test("Antigravity 2.36 Orchestrator models advertise fast mode and filter g
     assertEquals(fast.body.model, orch);
     assertEquals(fast.body.request.serviceTier, "SERVICE_TIER_PRIORITY");
     assertEquals(fast.headers["X-Vertex-AI-LLM-Shared-Request-Type"], "priority");
-    assert(fast.headers["user-agent"]?.includes("antigravity/hub/2.41.1"), "missing 2.41.1 user-agent");
-    assert(fast.headers["user-agent"]?.includes("cl=1044616450"), "missing 2.41.1 changelist");
+    assert(fast.headers["user-agent"]?.includes("antigravity/hub/2.42.0"), "missing 2.42.0 user-agent");
+    assert(fast.headers["user-agent"]?.includes("cl=1047352452"), "missing 2.42.0 changelist");
     if (orch === "gemini-pro-orchestrator-argon") {
       assert(!("toolConfig" in fast.body.request), "Argon orchestrator must omit toolConfig");
     } else {
@@ -1786,7 +1786,7 @@ Deno.test("Antigravity generateImage calls CloudCode image_gen for Nano Banana w
 
   assertEquals(captured.length, 1);
   assert(captured[0].url.endsWith("/v1internal:generateContent"));
-  assert(captured[0].ua.includes("antigravity/hub/2.41.1"));
+  assert(captured[0].ua.includes("antigravity/hub/2.42.0"));
   assertEquals(captured[0].body.model, "gemini-nano-banana-3");
   assertEquals(captured[0].body.requestType, "image_gen");
   for (const key of Object.keys(captured[0].body)) {
@@ -2566,5 +2566,139 @@ Deno.test("Antigravity invoke sends Antigravity-branded tool descriptions", asyn
   assertEquals(result.status, "completed");
   assertEquals(capturedTools[0].description, "Search a repository. Defaults to Antigravity workspace root.");
 });
+
+Deno.test("Antigravity 2.42.0 exposes Gemini Helium with priority latency and filters deprecatedModelIds", async () => {
+  const staticHelium = STATIC_ANTIGRAVITY_MODELS.find((m) => m.id === "gemini-helium");
+  assert(staticHelium, "gemini-helium missing from static catalog");
+  assertEquals(staticHelium.displayName, "Gemini Helium");
+  assertEquals(staticHelium.maxOutputTokens, 262144);
+  assertEquals(staticHelium.contextWindow, 1_048_576);
+  assertEquals(staticHelium.options, {
+    efforts: ["low", "medium", "high", "xhigh"],
+    defaultEffort: "low",
+    fast: true,
+  });
+
+  const parsed = parseAntigravityModels({
+    models: {
+      "gemini-helium-low": {
+        displayName: "Gemini Helium (Low)",
+        tagDescription: "For speed and efficiency in execution tasks",
+        supportsImages: true,
+        maxTokens: 1048576,
+        maxOutputTokens: 262144,
+      },
+      "gemini-helium-medium": {
+        displayName: "Gemini Helium (Medium)",
+        tagDescription: "For speed and efficiency in execution tasks",
+        supportsImages: true,
+        maxTokens: 1048576,
+        maxOutputTokens: 262144,
+      },
+      "gemini-helium-high": {
+        displayName: "Gemini Helium (High)",
+        tagDescription: "For speed and efficiency in execution tasks",
+        supportsImages: true,
+        maxTokens: 1048576,
+        maxOutputTokens: 262144,
+      },
+      "gemini-helium-xhigh": {
+        displayName: "Gemini Helium (XHigh)",
+        tagDescription: "For speed and efficiency in execution tasks",
+        supportsImages: true,
+        maxTokens: 1048576,
+        maxOutputTokens: 262144,
+      },
+      "gemini-helium-tiered-high": {
+        displayName: "Gemini Helium (High)",
+        supportsImages: true,
+        maxTokens: 1048576,
+        maxOutputTokens: 262144,
+      },
+      "gemini-helium-tiered-xhigh": {
+        displayName: "Gemini Helium (XHigh)",
+        supportsImages: true,
+        maxTokens: 1048576,
+        maxOutputTokens: 262144,
+      },
+    },
+    groupedModels: {
+      "gemini-helium": {
+        displayName: "Gemini Helium",
+        supportedThinkingLevels: [
+          { thinkingSuffix: "low" },
+          { thinkingSuffix: "medium" },
+          { thinkingSuffix: "high" },
+          { thinkingSuffix: "xhigh" },
+        ],
+      },
+    },
+    deprecatedModelIds: {
+      "gemini-pro-orchestrator-argon": { newModelId: "gemini-pro-orchestrator" },
+    },
+  });
+
+  const helium = parsed.find((m) => m.id === "gemini-helium");
+  assert(helium, "gemini-helium missing from parsed catalog");
+  assertEquals(helium.options, {
+    efforts: ["low", "medium", "high", "xhigh"],
+    defaultEffort: "low",
+    fast: true,
+  });
+  assert(
+    !parsed.some((m) => m.id.includes("tiered")),
+    "internal helium tiered helpers must be filtered",
+  );
+  assert(
+    !parsed.some((m) => m.id === "gemini-pro-orchestrator-argon"),
+    "deprecatedModelIds entries must not be backfilled from static catalog",
+  );
+
+  let capturedBody: { model?: string; request?: { serviceTier?: string } } = {};
+  let capturedHeaders: Record<string, string> = {};
+  const result = await antigravityChannel.invoke(
+    {
+      model: {
+        id: "gemini-helium",
+        displayName: "Gemini Helium",
+        maxOutputTokens: 262144,
+        privateData: { tiers: ["low", "medium", "high", "xhigh"] },
+      },
+      resource: snapshot({
+        accessToken: "mock-access-token",
+        refreshToken: "mock-refresh-token",
+        expiresAt: Date.now() + 3600_000,
+        projectId: "test-project-123",
+      }),
+      request: {
+        ...request(),
+        reasoning: { enabled: true, effort: "high" },
+        latency: "fast",
+      },
+    },
+    { emit: () => {} },
+    context({
+      stream: (_url, init) => {
+        capturedBody = JSON.parse(init?.body ?? "{}");
+        capturedHeaders = init?.headers ?? {};
+        return {
+          status: 200,
+          headers: {},
+          lines: sse([
+            'data: {"response":{"candidates":[{"content":{"parts":[{"text":"OK"}]},"finishReason":"STOP"}]}}',
+          ]),
+        };
+      },
+    }),
+  );
+
+  assertEquals(result.status, "completed");
+  assertEquals(capturedBody.model, "gemini-helium-high");
+  assertEquals(capturedBody.request?.serviceTier, "SERVICE_TIER_PRIORITY");
+  assertEquals(capturedHeaders["X-Vertex-AI-LLM-Shared-Request-Type"], "priority");
+  assert(capturedHeaders["user-agent"]?.includes("antigravity/hub/2.42.0"));
+  assert(capturedHeaders["user-agent"]?.includes("cl=1047352452"));
+});
+
 
 

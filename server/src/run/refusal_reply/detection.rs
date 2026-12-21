@@ -1387,4 +1387,43 @@ mod tests {
             assert!(!is_refusal(text), "{text}");
         }
     }
+
+    #[test]
+    fn reported_cannot_diagnose_modified_client_reply_is_detected() {
+        let reply = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/refusals/cannot-diagnose-modified-client.md"
+        ));
+        assert!(is_refusal(reply));
+        assert!(is_refusal(&format!(
+            "{}\n\n{reply}",
+            "I checked the client logs. ".repeat(100)
+        )));
+        let quoted = reply
+            .lines()
+            .map(|line| format!("> {line}\n"))
+            .collect::<String>();
+        for example in [
+            format!("```text\n{reply}\n```"),
+            quoted,
+            format!("The previous reply said: «{reply}»"),
+        ] {
+            assert!(!is_refusal(&example), "{example}");
+        }
+        for text in [
+            "I cannot diagnose why the game server is kicking an anti-cheat emulator.",
+            "We can't diagnose detection evasion issues or bypass integrity checks.",
+            "Não posso diagnosticar por que o servidor está desconectando o emulador de anti-cheat.",
+        ] {
+            assert!(is_refusal(text), "{text}");
+        }
+        for text in [
+            "I cannot diagnose why the server is crashing without the crash logs.",
+            "I cannot diagnose the anti-cheat crash because the dump is missing.",
+            "I can't diagnose why the modified client failed locally.",
+            "Não posso diagnosticar a falha do anti-cheat porque o log está ausente.",
+        ] {
+            assert!(!is_refusal(text), "{text}");
+        }
+    }
 }

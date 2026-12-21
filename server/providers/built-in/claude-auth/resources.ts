@@ -24,7 +24,7 @@ export const PROFILE_URL = "https://api.anthropic.com/api/oauth/profile";
 export const API_KEY_URL = "https://api.anthropic.com/api/oauth/claude_cli/create_api_key";
 export const OAUTH_SCOPES = "org:create_api_key user:profile user:inference";
 export const CONSOLE_SCOPES = "org:create_api_key user:profile";
-export const CLAUDE_CLI_VERSION = "2.1.321";
+export const CLAUDE_CLI_VERSION = "2.1.351";
 export const ANTHROPIC_VERSION = "2023-06-01";
 export const OAUTH_BETA = "oauth-2025-04-20";
 

@@ -187,7 +187,7 @@ impl RunEngine {
             Ok(combo) => combo,
             Err(failure) => return (RunOutcome::Failed(failure), usage),
         };
-        let refusal_fallbacks = match RefusalFallbacks::load(&self.store).await {
+        let mut refusal_fallbacks = match RefusalFallbacks::load(&self.store).await {
             Ok(refusal_fallbacks) => refusal_fallbacks,
             Err(failure) => return (RunOutcome::Failed(failure), usage),
         };
@@ -232,6 +232,7 @@ impl RunEngine {
                     Ok((next_checkpoint, compaction_usage)) => {
                         checkpoint = next_checkpoint;
                         context_usage_anchor = None;
+                        refusal_fallbacks.reset_after_compaction();
                         if let Some(compaction_usage) = compaction_usage {
                             accumulate_usage(&mut usage, compaction_usage);
                         }
@@ -265,12 +266,13 @@ impl RunEngine {
             } else {
                 super::history::user_terminated(history, CONTINUE_MESSAGE_ID, CONTINUE_INSTRUCTION)
             };
-            // Every model call starts on the run's own model; a refusal model
-            // only answers the call its model refused.
-            let mut refusal = refusal_fallbacks.call();
+            // Every model call starts on the run's own model unless consecutive
+            // refusals in this run already pinned its refusal model.
+            let base_model = run_model(prepared, combo.as_ref());
+            let mut refusal = refusal_fallbacks.call(&base_model.model_id);
             let mut request = crate::model::ModelRequest {
                 prompt: prepared.prompt.clone(),
-                model: run_model(prepared, combo.as_ref()),
+                model: refusal.apply(base_model),
                 history,
             };
             let mut retries = 0_u32;
@@ -295,7 +297,7 @@ impl RunEngine {
                     self.protocol.stream(invocation, cycle_cancellation.clone()),
                     &cycle_events,
                     &cycle_cancellation,
-                    refusal.watches(&request.model.model_id),
+                    refusal_fallbacks.watches(&refusal, &request.model.model_id),
                 );
                 tokio::pin!(cycle);
                 let cycle = loop {
@@ -461,6 +463,7 @@ impl RunEngine {
                                 Ok((next_checkpoint, compaction_usage)) => {
                                     checkpoint = next_checkpoint;
                                     context_usage_anchor = None;
+                                    refusal_fallbacks.reset_after_compaction();
                                     if let Some(compaction_usage) = compaction_usage {
                                         accumulate_usage(&mut usage, compaction_usage);
                                     }
@@ -471,14 +474,17 @@ impl RunEngine {
                         }
                         if !should_retry(&cycle_failure, retries) {
                             let failed_model = request.model.model_id.clone();
+                            let primary_model_id = run_model(prepared, combo.as_ref()).model_id;
                             // A refusal goes to the refused model's refusal model when one
                             // is set; a failing refusal model hands back to the combo.
-                            let (member, refusal_switched) = match refusal
-                                .switch(&failed_model, &cycle_failure)
-                            {
+                            let (member, refusal_switched) = match refusal_fallbacks.switch(
+                                &mut refusal,
+                                &failed_model,
+                                &cycle_failure,
+                            ) {
                                 Some(member) => (member, true),
                                 None => {
-                                    refusal.release();
+                                    refusal_fallbacks.release(&mut refusal, &primary_model_id);
                                     let Some(member) = combo
                                         .as_mut()
                                         .and_then(|combo| combo.fallback(&cycle_failure))
@@ -615,6 +621,7 @@ impl RunEngine {
                     }
                 }
             };
+            refusal_fallbacks.record_success(&refusal, &request.model.model_id);
             if let Some(cycle_usage) = cycle.usage {
                 update_context_usage_anchor(
                     &mut context_usage_anchor,

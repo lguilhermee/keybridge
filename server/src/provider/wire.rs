@@ -188,6 +188,18 @@ pub fn model_event(value: &serde_json::Value) -> Result<ModelEvent> {
     Ok(event)
 }
 
+/// True when a provider `done` event is a refusal tied to the selected resource's entitlements
+/// (for example, Anthropic `cyber_verification.type === "inactive"`), so the host can switch to
+/// another ready resource for the same model before falling back.
+pub(crate) fn is_resource_scoped_refusal(value: &serde_json::Value) -> bool {
+    value.get("type").and_then(serde_json::Value::as_str) == Some("done")
+        && value.get("reason").and_then(serde_json::Value::as_str) == Some("refusal")
+        && value
+            .get("resourceScoped")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+}
+
 fn required_str<'a>(value: &'a serde_json::Value, key: &str) -> Result<&'a str> {
     value
         .get(key)
@@ -317,6 +329,22 @@ mod tests {
             })
         );
         assert!(model_event(&serde_json::json!({"type":"mystery"})).is_err());
+        assert!(is_resource_scoped_refusal(&serde_json::json!({
+            "type": "done",
+            "reason": "refusal",
+            "category": "cyber",
+            "resourceScoped": true
+        })));
+        assert!(!is_resource_scoped_refusal(&serde_json::json!({
+            "type": "done",
+            "reason": "refusal",
+            "category": "cyber"
+        })));
+        assert!(!is_resource_scoped_refusal(&serde_json::json!({
+            "type": "done",
+            "reason": "stop",
+            "resourceScoped": true
+        })));
     }
 
     #[test]

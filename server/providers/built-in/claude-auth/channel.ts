@@ -76,7 +76,11 @@ async function streamMessages(
   const thinkingBlocks: JsonValue[] = [];
   let finish: "stop" | "length" | "tool-use" | null = null;
   let sawTool = false;
-  let refusal: { category: string | null; explanation: string | null } | null = null;
+  let refusal: {
+    category: string | null;
+    explanation: string | null;
+    resourceScoped?: boolean;
+  } | null = null;
   let terminal = false;
   let usage: ModelUsage = {
     inputTokens: null,
@@ -211,9 +215,13 @@ async function streamMessages(
         const reason = typeof delta?.stop_reason === "string" ? delta.stop_reason : null;
         if (reason === "refusal") {
           const details = delta?.stop_details as Record<string, unknown> | undefined;
+          const cyberVerification = details?.cyber_verification as
+            | Record<string, unknown>
+            | undefined;
           refusal = {
             category: typeof details?.category === "string" ? details.category : null,
             explanation: typeof details?.explanation === "string" ? details.explanation : null,
+            ...(cyberVerification?.type === "inactive" ? { resourceScoped: true } : {}),
           };
         }
         if (reason === "tool_use") finish = "tool-use";

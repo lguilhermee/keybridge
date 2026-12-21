@@ -17,13 +17,13 @@ export const ANTIGRAVITY_ENDPOINTS = [
 ];
 
 const FETCH_AVAILABLE_MODELS_PATH = "/v1internal:fetchAvailableModels";
-// Google gates newer models by this client version: Antigravity 2.40.0 exposes
-// Gemini 4 Neon/Hydrogen/Carbon/Argon, Orchestrator (Neon/Carbon/Argon),
-// Claude 5.5 (1M, including Max thinking tier), and groupedModels; 2.41.1 serves the same catalog.
-// The changelist is the `language_server --stamp` build CL of 2.41.1
-// (`changelist 1044616450 with baseline 1043649421`), matching what the real Hub sends.
-const ANTIGRAVITY_HUB_VERSION = "2.41.1";
-const ANTIGRAVITY_HUB_CHANGELIST = "1044616450";
+// Google gates newer models by this client version: Antigravity 2.42.0 exposes
+// Gemini 4 Neon/Carbon/Hydrogen/Argon, Gemini Helium, Orchestrator (Neon/Carbon),
+// Claude 5.5 (1M, including Max thinking tier), groupedModels, and deprecatedModelIds.
+// The changelist is the `language_server --stamp` build CL of 2.42.0
+// (`changelist 1047352452 with baseline 1046641005`), matching what the real Hub sends.
+const ANTIGRAVITY_HUB_VERSION = "2.42.0";
+const ANTIGRAVITY_HUB_CHANGELIST = "1047352452";
 
 export const ANTIGRAVITY_USER_AGENT =
   `antigravity/hub/${ANTIGRAVITY_HUB_VERSION} (aidev_client; os_type=darwin; arch=arm64; cl=${ANTIGRAVITY_HUB_CHANGELIST})`;
@@ -47,10 +47,10 @@ function isInternalHelperModel(id: string): boolean {
     lower.endsWith("-sonar");
 }
 
-/** Gemini 4 families serve priority inference; matches both base and tiered IDs. */
-const GEMINI_4 = /^(gemini-4-(?:neon|hydrogen|carbon|argon))(?:-(?:low|medium|high|xhigh))?$/;
+/** Gemini 4 / Helium families serve priority inference; matches both base and tiered IDs. */
+const GEMINI_4 = /^(gemini-(?:4-(?:neon|hydrogen|carbon|argon)|helium))(?:-(?:low|medium|high|xhigh))?$/;
 
-/** Returns the Gemini 4 family (`gemini-4-neon` / `hydrogen` / `carbon` / `argon`) of an ID. */
+/** Returns the Gemini 4 / Helium family (`gemini-4-*` or `gemini-helium`) of an ID. */
 export function gemini4Family(id: string): string | null {
   return GEMINI_4.exec(id.trim().toLowerCase())?.[1] ?? null;
 }
@@ -105,6 +105,7 @@ type GroupMetadata = {
 };
 
 const GEMINI_FAST_TIER_FAMILIES = new Set([
+  "gemini-helium",
   "gemini-4-hydrogen",
   "gemini-3.8-flash",
   "gemini-3.7-flash",
@@ -261,32 +262,62 @@ const STATIC_ANTIGRAVITY_CATALOG: ModelDefinition[] = [
     maxOutputTokens: 262144,
   },
 
+  // Gemini Helium Series (Antigravity 2.42+, successor to Hydrogen)
+  {
+    id: "gemini-helium-low",
+    displayName: "Gemini Helium (Low)",
+    description: "For speed and efficiency in execution tasks",
+    capabilities: { images: true },
+    maxOutputTokens: 262144,
+  },
+  {
+    id: "gemini-helium-medium",
+    displayName: "Gemini Helium (Medium)",
+    description: "For speed and efficiency in execution tasks",
+    capabilities: { images: true },
+    maxOutputTokens: 262144,
+  },
+  {
+    id: "gemini-helium-high",
+    displayName: "Gemini Helium (High)",
+    description: "For speed and efficiency in execution tasks",
+    capabilities: { images: true },
+    maxOutputTokens: 262144,
+  },
+  {
+    id: "gemini-helium-xhigh",
+    displayName: "Gemini Helium (XHigh)",
+    description: "For speed and efficiency in execution tasks",
+    capabilities: { images: true },
+    maxOutputTokens: 262144,
+  },
+
   // Gemini 4 Hydrogen Series
   {
     id: "gemini-4-hydrogen-low",
     displayName: "Gemini 4 Hydrogen (Low)",
-    description: "For speed and efficiency in execution tasks",
+    description: "The precursor to Helium for speed and efficiency",
     capabilities: { images: true },
     maxOutputTokens: 262144,
   },
   {
     id: "gemini-4-hydrogen-medium",
     displayName: "Gemini 4 Hydrogen (Medium)",
-    description: "For speed and efficiency in execution tasks",
+    description: "The precursor to Helium for speed and efficiency",
     capabilities: { images: true },
     maxOutputTokens: 262144,
   },
   {
     id: "gemini-4-hydrogen-high",
     displayName: "Gemini 4 Hydrogen (High)",
-    description: "For speed and efficiency in execution tasks",
+    description: "The precursor to Helium for speed and efficiency",
     capabilities: { images: true },
     maxOutputTokens: 262144,
   },
   {
     id: "gemini-4-hydrogen-xhigh",
     displayName: "Gemini 4 Hydrogen (XHigh)",
-    description: "For speed and efficiency in execution tasks",
+    description: "The precursor to Helium for speed and efficiency",
     capabilities: { images: true },
     maxOutputTokens: 262144,
   },
@@ -316,7 +347,7 @@ const STATIC_ANTIGRAVITY_CATALOG: ModelDefinition[] = [
     id: "gemini-pro-orchestrator-neon",
     displayName: "Orchestrator (Neon)",
     description:
-      "Neon that may offload routine steps to Hydrogen. Same Neon-level quality, fewer tokens used.",
+      "Neon that may offload routine steps to Helium. Same Neon-level quality, fewer tokens used.",
     capabilities: { images: true },
     maxOutputTokens: 262144,
     options: { fast: true },
@@ -325,7 +356,7 @@ const STATIC_ANTIGRAVITY_CATALOG: ModelDefinition[] = [
     id: "gemini-pro-orchestrator",
     displayName: "Orchestrator (Carbon)",
     description:
-      "Carbon that may offload routine steps to Hydrogen. Same Carbon-level quality, fewer tokens used.",
+      "Carbon that may offload routine steps to Helium. Same Carbon-level quality, fewer tokens used.",
     capabilities: { images: true },
     maxOutputTokens: 262144,
     options: { fast: true },
@@ -741,9 +772,17 @@ export function parseAntigravityModels(payload: unknown): ModelDefinition[] {
     });
   }
 
+  const deprecatedIds = new Set(
+    Object.keys(object(root.deprecatedModelIds) ?? {}).map((id) => id.trim().toLowerCase()),
+  );
+
   // Static wire IDs fill in what discovery did not return, then tiers collapse per model.
   for (const staticModel of STATIC_ANTIGRAVITY_CATALOG) {
-    if (!seen.has(staticModel.id) && !isModelDisabledForAccount(staticModel.id, disabledPrefixes)) {
+    if (
+      !seen.has(staticModel.id) &&
+      !deprecatedIds.has(staticModel.id.toLowerCase()) &&
+      !isModelDisabledForAccount(staticModel.id, disabledPrefixes)
+    ) {
       seen.add(staticModel.id);
       models.push({ ...staticModel, contextWindow: contextWindowFor(staticModel.id) });
     }
