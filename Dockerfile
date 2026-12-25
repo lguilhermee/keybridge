@@ -6,6 +6,7 @@ COPY apps/desktop/package.json apps/desktop/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY apps/desktop/index.html apps/desktop/tsconfig.json apps/desktop/tsconfig.node.json apps/desktop/vite.config.ts ./
 COPY apps/desktop/plugins/ plugins/
+COPY apps/desktop/src-tauri/icons/32x32.png src-tauri/icons/32x32.png
 COPY apps/desktop/src/ src/
 RUN npm run check
 
