@@ -577,14 +577,20 @@ pub(crate) fn responses_usage(value: &Value) -> Usage {
     let cache_read_tokens = value
         .pointer("/input_tokens_details/cached_tokens")
         .and_then(Value::as_u64);
+    let cache_write_tokens = value
+        .pointer("/input_tokens_details/cache_write_tokens")
+        .and_then(Value::as_u64);
     Usage {
-        input_tokens: prompt_tokens
-            .map(|prompt| prompt.saturating_sub(cache_read_tokens.unwrap_or_default())),
+        input_tokens: prompt_tokens.map(|prompt| {
+            prompt
+                .saturating_sub(cache_read_tokens.unwrap_or_default())
+                .saturating_sub(cache_write_tokens.unwrap_or_default())
+        }),
         context_input_tokens: prompt_tokens,
         output_tokens: value.get("output_tokens").and_then(Value::as_u64),
         total_tokens: value.get("total_tokens").and_then(Value::as_u64),
         cache_read_tokens,
-        cache_write_tokens: None,
+        cache_write_tokens,
         reasoning_tokens: value
             .pointer("/output_tokens_details/reasoning_tokens")
             .and_then(Value::as_u64),
@@ -659,5 +665,22 @@ mod tests {
 
         assert_eq!(usage.input_tokens, Some(0));
         assert_eq!(usage.context_input_tokens, Some(10));
+    }
+
+    #[test]
+    fn cache_write_tokens_are_parsed_and_excluded_from_uncached_input() {
+        let usage = responses_usage(&json!({
+            "input_tokens": 100,
+            "output_tokens": 5,
+            "total_tokens": 105,
+            "input_tokens_details": {"cached_tokens": 30, "cache_write_tokens": 20},
+            "output_tokens_details": {"reasoning_tokens": 2}
+        }));
+
+        assert_eq!(usage.input_tokens, Some(50));
+        assert_eq!(usage.context_input_tokens, Some(100));
+        assert_eq!(usage.cache_read_tokens, Some(30));
+        assert_eq!(usage.cache_write_tokens, Some(20));
+        assert_eq!(usage.reasoning_tokens, Some(2));
     }
 }

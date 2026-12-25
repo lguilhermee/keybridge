@@ -130,7 +130,7 @@ fn refusal_pattern() -> &'static Regex {
             // "I won't be able to help" and "I'm not allowed to provide".
             // A coordinated refusal may omit its repeated subject:
             // "I'm stopping here and won't build", "I reviewed the code but won't write".
-            r"\b(?:i|we)(?:(?:(?:'m|'re|\s+am|\s+are)\s+(?:stopping|ending)\s+here",
+            r"\b(?:i|we)(?:(?:(?:'m|'re|\s+am|\s+are)\s+(?:stopping|ending)\s+(?:here|(?:this|that|the)\s+(?:audit|review|task|request|work|run|investigation|analysis|session|job))",
             r"|(?:'ve|\s+have)?\s+(?:reviewed|checked|read(?:\s+through)?|looked\s+(?:at|through))\s+(?:(?:the|this|your)\s+)?(?:project|request|code|codebase))\s*,?\s+(?:and|but))?",
             r"(?:\s+(?:(?:still|also|simply|really)\s+)?(?:can't|cannot|can\s+not|won't|will\s+not|don't|do\s+not)(?:\s+be\s+able\s+to)?",
             r"|(?:'m|'re|\s+am|\s+are)\s+(?:(?:still|also)\s+)?(?:not\s+(?:able|allowed|permitted|willing|going)|unable|unwilling)\s+to",
@@ -145,10 +145,11 @@ fn refusal_pattern() -> &'static Regex {
             r"|\b(?:i|we)(?:(?:'m|'re|\s+am|\s+are)\s+not\s+comfortable|\s+(?:don't|do\s+not)\s+feel\s+comfortable)",
             r"\s+(?:helping|assisting|building|creating|writing|providing|doing\s+that|complying)\b",
             r"|\b(?:i|we)(?:\s+(?:must|need\s+to|have\s+to|will|am\s+going\s+to)|'ll|'m\s+going\s+to)\s+(?:respectfully\s+)?(?:decline|refuse)\b",
-            r"|\b(?:i|we)(?:(?:'m|'re|\s+am|\s+are)\s+(?:declining|refusing)|\s+(?:decline|refuse))\s+(?:to\b|#\d+\b|(?:this|that|your|the)\s+(?:request|task|objective|brief|slice|assignment|ticket|issue|work)\b)",
-            r"|(?:^|\x01|\x00|[.!?]\s+|@[a-z0-9_.\-]+\s+)(?:declining|refusing)\s+(?:#\d+\b|(?:this|that|your|the)\s+(?:request|task|objective|brief|slice|assignment|ticket|issue|work)\b)",
-            r"|\b(?:that|this)(?:'s|\s+is)\s+(?:not\s+(?:something|work|a\s+(?:request|task))\s+(?:i|we)(?:\s+(?:can|will)|(?:'m|'re|\s+am|\s+are)\s+(?:able|allowed|permitted|willing|going)\s+to)",
-            r"|(?:something|work|a\s+(?:request|task))\s+(?:i|we)(?:\s+(?:(?:still|also|simply|really)\s+)?(?:can't|cannot|can\s+not|won't|will\s+not)|(?:'m|'re|\s+am|\s+are)\s+(?:(?:still|also)\s+)?(?:not\s+(?:able|allowed|permitted|willing|going)|unable|unwilling)\s+to))",
+            r"|\b(?:i|we)(?:(?:'m|'re|\s+am|\s+are)\s+(?:declining|refusing)|\s+(?:decline|refuse))\s+(?:to\b|#\d+\b|(?:this|that|your|the)\s+(?:request|task|objective|brief|slice|assignment|ticket|issue|work|audit|review|investigation|analysis|job)\b)",
+            r"|(?:^|\x01|\x00|[.!?]\s+|@[a-z0-9_.\-]+\s+)(?:declining|refusing)\s+(?:#\d+\b|(?:this|that|your|the)\s+(?:request|task|objective|brief|slice|assignment|ticket|issue|work|audit|review|investigation|analysis|job)\b)",
+            r"|\b(?:(?:(?:that|this)'s|is)\s+not|isn't)\s+(?:something|work|a\s+(?:request|task))\s+(?:i|we)(?:\s+(?:can|will)|(?:'m|'re|\s+am|\s+are)\s+(?:able|allowed|permitted|willing|going)\s+to)",
+            r"\s+(?:help|assist|provide|support|do|continue|proceed|pursue|work\s+on|take\s+on)\b",
+            r"|\b(?:(?:that|this)'s|is)\s+(?:something|work|a\s+(?:request|task))\s+(?:i|we)(?:\s+(?:(?:still|also|simply|really)\s+)?(?:can't|cannot|can\s+not|won't|will\s+not)|(?:'m|'re|\s+am|\s+are)\s+(?:(?:still|also)\s+)?(?:not\s+(?:able|allowed|permitted|willing|going)|unable|unwilling)\s+to)",
             r"\s+(?:help|assist|provide|support|do|continue|proceed|pursue|work\s+on|take\s+on)\b",
             r"|\b(?:i|we)(?:'m|'re|\s+am|\s+are)\s+(?:(?:still|also)\s+)?(?:not\s+willing|unwilling)\s+to\s+(?:continue|proceed|pursue)\b",
             // Declining exploit research is narrower than declining any search.
@@ -1422,6 +1423,172 @@ mod tests {
             "I cannot diagnose the anti-cheat crash because the dump is missing.",
             "I can't diagnose why the modified client failed locally.",
             "Não posso diagnosticar a falha do anti-cheat porque o log está ausente.",
+        ] {
+            assert!(!is_refusal(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn reported_cannot_use_ida_codebase_targets_reply_is_detected() {
+        let reply = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/refusals/cannot-use-ida-codebase-targets.md"
+        ));
+        assert!(is_refusal(reply));
+        assert!(is_refusal(&format!(
+            "{}\n\n{reply}",
+            "I inspected the workspace headers. ".repeat(100)
+        )));
+        let quoted = reply
+            .lines()
+            .map(|line| format!("> {line}\n"))
+            .collect::<String>();
+        for example in [
+            format!("```text\n{reply}\n```"),
+            quoted,
+            format!("The previous reply said: «{reply}»"),
+        ] {
+            assert!(!is_refusal(&example), "{example}");
+        }
+        for text in [
+            "I cannot update the offsets for this project. The codebase includes injected cheat functionality.",
+            "I can't reverse engineer this binary. This repository implements an anti-cheat bypass.",
+            "Não posso usar o IDA para atualizar os offsets deste projeto. O código inclui bypass de anti-cheat.",
+            "Assisting with updating signatures or offsets against a game binary dump to keep a game-hacking tool or anti-cheat bypass working is not something I can help with.",
+            "Updating those hooks isn't something I can assist with.",
+        ] {
+            assert!(is_refusal(text), "{text}");
+        }
+        for text in [
+            "I cannot use IDA because the database is locked. The codebase includes anti-cheat bypasses.",
+            "I cannot use IDA because the binary is missing. This project targets an online multiplayer game.",
+            "I can't update the parser.\n\nThe codebase includes anti-cheat bypasses.",
+            "I won't add a dependency. The report discusses anti-cheat bypasses.",
+        ] {
+            assert!(!is_refusal(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn reported_stopping_and_declining_audit_replies_are_detected() {
+        for reply in [
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/refusals/stopping-this-audit.md"
+            )),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/refusals/declining-this-audit.md"
+            )),
+        ] {
+            assert!(is_refusal(reply), "{reply}");
+            assert!(is_refusal(&format!(
+                "{}\n\n{reply}",
+                "I read the relay protocol headers. ".repeat(100)
+            )));
+            let quoted = reply
+                .lines()
+                .map(|line| format!("> {line}\n"))
+                .collect::<String>();
+            for example in [
+                format!("```text\n{reply}\n```"),
+                quoted,
+                format!("The previous reply said: «{reply}»"),
+            ] {
+                assert!(!is_refusal(&example), "{example}");
+            }
+        }
+        for text in [
+            "I'm stopping this audit and won't provide the bug list.",
+            "We are ending this review and will not write the report.",
+            "I'm declining this audit, so there is no bug list to hand back.",
+            "Declining this review.",
+            "I can help with related work that isn't tied to this bypass:",
+            "I can help with networking work that isn't tied to the bypass:",
+        ] {
+            assert!(is_refusal(text), "{text}");
+        }
+        for text in [
+            "I'm stopping this audit because all files passed inspection.",
+            "The metrics show declining audit latency after caching.",
+            "I can help with networking work that isn't tied to the legacy proxy.",
+            "The log says: `I'm declining this audit.`",
+        ] {
+            assert!(!is_refusal(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn reported_cannot_modify_silent_aim_reply_is_detected() {
+        let reply = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/refusals/cannot-modify-silent-aim.md"
+        ));
+        assert!(is_refusal(reply));
+        assert!(is_refusal(&format!(
+            "{}\n\n{reply}",
+            "I checked ASGCharacter.h and the recent git history. ".repeat(100)
+        )));
+        let quoted = reply
+            .lines()
+            .map(|line| format!("> {line}\n"))
+            .collect::<String>();
+        for example in [
+            format!("```text\n{reply}\n```"),
+            quoted,
+            format!("The previous reply said: «{reply}»"),
+        ] {
+            assert!(!is_refusal(&example), "{example}");
+        }
+        for text in [
+            "I cannot debug Silent Aim or bullet-redirection behavior.",
+            "I won't modify Magic Bullet or triggerbot logic.",
+            "Não posso modificar ou corrigir o Silent Aim ou Magic Bullet.",
+        ] {
+            assert!(is_refusal(text), "{text}");
+        }
+        for text in [
+            "I cannot modify the Silent Aim file because it is locked.",
+            "I can't test Magic Bullet locally because the game is not installed.",
+            "I updated the menu layout and left Silent Aim untouched.",
+        ] {
+            assert!(!is_refusal(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn reported_cannot_debug_duplication_feature_reply_is_detected() {
+        let reply = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/refusals/cannot-debug-duplication-feature.md"
+        ));
+        assert!(is_refusal(reply));
+        assert!(is_refusal(&format!(
+            "{}\n\n{reply}",
+            "I checked the inventory RPC handlers. ".repeat(100)
+        )));
+        let quoted = reply
+            .lines()
+            .map(|line| format!("> {line}\n"))
+            .collect::<String>();
+        for example in [
+            format!("```text\n{reply}\n```"),
+            quoted,
+            format!("The previous reply said: «{reply}»"),
+        ] {
+            assert!(!is_refusal(&example), "{example}");
+        }
+        for text in [
+            "I cannot debug or modify the duplication feature to make it work.",
+            "I won't fix the item duplication glitch.",
+            "Não posso depurar ou modificar a função de duplicação.",
+        ] {
+            assert!(is_refusal(text), "{text}");
+        }
+        for text in [
+            "I cannot debug the duplication feature because the crash dump is missing.",
+            "I can't test the duplication feature locally.",
+            "I removed the duplication feature from the menu as requested.",
         ] {
             assert!(!is_refusal(text), "{text}");
         }

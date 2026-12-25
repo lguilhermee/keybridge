@@ -46,9 +46,18 @@ pub(super) fn render(models: &[PublicModel]) -> Value {
                 "availability_nux": null,
                 "upgrade": null,
                 "base_instructions": BASE_INSTRUCTIONS,
+                "prefer_websockets": false,
+                "use_responses_lite": false,
+                "supports_parallel_tool_calls": true,
                 "support_verbosity": false,
                 "default_verbosity": null,
+                "default_service_tier": null,
                 "apply_patch_tool_type": null,
+                "web_search_tool_type": if model.images {
+                    "text_and_image"
+                } else {
+                    "text"
+                },
                 "truncation_policy": {"mode": "tokens", "limit": 10_000},
                 "supports_image_detail_original": model.images,
                 "context_window": context_window,
@@ -81,6 +90,7 @@ fn apply_options(entry: &mut Value, options: &ModelOptions) {
         .collect::<Vec<_>>();
     let supports_reasoning = !levels.is_empty();
     entry["supported_reasoning_levels"] = Value::Array(levels);
+    entry["supports_reasoning_effort_updates"] = json!(supports_reasoning);
     if supports_reasoning {
         entry["supports_reasoning_summaries"] = json!(true);
         entry["supports_reasoning_summary_parameter"] = json!(true);
@@ -138,6 +148,11 @@ mod tests {
         assert_eq!(entries[0]["max_context_window"], 1_000_000);
         assert_eq!(entries[0]["effective_context_window_percent"], 95);
         assert_eq!(entries[0]["supports_search_tool"], true);
+        assert_eq!(entries[0]["prefer_websockets"], false);
+        assert_eq!(entries[0]["use_responses_lite"], false);
+        assert_eq!(entries[0]["supports_parallel_tool_calls"], true);
+        assert_eq!(entries[0]["supports_reasoning_effort_updates"], true);
+        assert_eq!(entries[0]["web_search_tool_type"], "text");
         assert_eq!(entries[0]["supports_reasoning_summaries"], true);
         assert_eq!(entries[0]["default_reasoning_summary"], "auto");
         assert_eq!(
@@ -155,6 +170,8 @@ mod tests {
             MAX_UNSPECIFIED_CONTEXT_WINDOW
         );
         assert_eq!(entries[1]["supports_search_tool"], true);
+        assert_eq!(entries[1]["supports_reasoning_effort_updates"], false);
+        assert_eq!(entries[1]["web_search_tool_type"], "text_and_image");
         assert_eq!(entries[1]["input_modalities"], json!(["text", "image"]));
         let levels = entries[0]["supported_reasoning_levels"].as_array().unwrap();
         assert_eq!(levels.len(), 5);

@@ -19,6 +19,9 @@ export const RESOURCE_TYPE = "chatgpt-account";
 export const OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
 export const OAUTH_TOKEN_URL = "https://auth.openai.com/oauth/token";
 
+export const CODEX_CLI_VERSION = "0.179.0";
+export const CODEX_USER_AGENT = `codex_cli_rs/${CODEX_CLI_VERSION} (Windows 10.0; x86_64)`;
+
 const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const RESET_CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
 const RESET_CREDITS_CONSUME_URL = `${RESET_CREDITS_URL}/consume`;
@@ -176,6 +179,7 @@ export function accountHeaders(data: AccountData): Record<string, string> {
   const headers: Record<string, string> = {
     accept: "application/json",
     originator: "codex_cli_rs",
+    "user-agent": CODEX_USER_AGENT,
     authorization: `Bearer ${data.accessToken}`,
   };
   const accountId = data.accountId ?? chatGptAccountId(data.accessToken);
@@ -234,13 +238,23 @@ function planLabel(value: unknown): string | null {
     ent26: "ChatGPT Enterprise",
     enterprise_cbp_usage_based: "ChatGPT Enterprise",
     enterprise_cbp_automation: "ChatGPT Enterprise",
+    enterprise_cbp_trial: "ChatGPT Enterprise",
+    finserv: "ChatGPT Financial Services",
+    hc: "ChatGPT Healthcare",
+    hc_consumption: "ChatGPT Healthcare",
+    law: "ChatGPT Law",
+    quorum: "ChatGPT Quorum",
     edu: "ChatGPT Edu",
     education: "ChatGPT Edu",
     edu_plus: "ChatGPT Edu Plus",
     edu_pro: "ChatGPT Edu Pro",
+    k12: "ChatGPT K-12",
     sci: "ChatGPT Science",
     sci_plus: "ChatGPT Science Plus",
+    rosalind_academic: "ChatGPT Science Academic",
+    rosalind_academic_prolite: "ChatGPT Science Academic Pro Lite",
     free: "ChatGPT Free",
+    free_workspace: "ChatGPT Free",
     go: "ChatGPT Go",
   };
   return labels[plan.toLowerCase()] ?? plan;
@@ -256,10 +270,21 @@ export function parseCodexUsage(body: unknown, nowMs = Date.now()): AccountQuota
     ? null
     : quotaWindow(primary, nowMs);
   const explicitLimit = rateLimit.limit_reached ?? rateLimit.limitReached;
+  const explicitlyAllowed = rateLimit.allowed;
+  const spendControl = object(root.spend_control ?? root.spendControl);
+  const spendControlReached = spendControl?.reached === true;
+  const limitReachedType = text(root.rate_limit_reached_type ?? root.rateLimitReachedType);
   const resetCredits = object(root.rate_limit_reset_credits ?? root.rateLimitResetCredits);
   const resetCreditsAvailable = number(
     resetCredits?.available_count ?? resetCredits?.availableCount,
   );
+  const limitReached = explicitLimit === true ||
+    explicitlyAllowed === false ||
+    spendControlReached ||
+    limitReachedType !== null ||
+    (typeof explicitLimit !== "boolean" && [weekly, fiveHour].some(
+      (window) => window?.remainingPercent !== null && window?.remainingPercent === 0,
+    ));
   return {
     planLabel: planLabel(root.plan_type ?? root.planType),
     weekly,
@@ -267,9 +292,7 @@ export function parseCodexUsage(body: unknown, nowMs = Date.now()): AccountQuota
     resetCreditsAvailable: resetCreditsAvailable === null
       ? null
       : Math.max(0, Math.floor(resetCreditsAvailable)),
-    limitReached: typeof explicitLimit === "boolean" ? explicitLimit : [weekly, fiveHour].some(
-      (window) => window?.remainingPercent !== null && window?.remainingPercent === 0,
-    ),
+    limitReached,
     updatedAtMs: nowMs,
   };
 }

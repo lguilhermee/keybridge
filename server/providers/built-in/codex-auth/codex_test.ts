@@ -540,6 +540,13 @@ Deno.test("invoke streams normalized events from the Codex Responses API", async
   assertEquals(requestHeaders["session-id"], "conversation-1");
   assertEquals(requestHeaders["thread-id"], "conversation-1");
   assertEquals(requestHeaders["x-client-request-id"], "conversation-1");
+  assertEquals(requestHeaders["x-codex-window-id"], "conversation-1:0");
+  assertEquals(requestHeaders["x-codex-exclude"], "tools,usage.attribution");
+  assertEquals(
+    requestHeaders["x-codex-exclude-stream-fields"],
+    "delta.sequence_number,reasoning.added.encrypted_content",
+  );
+  assert(requestHeaders["user-agent"]?.startsWith("codex_cli_rs/0.179.0"));
   assertEquals(events, [
     { type: "text-start" },
     { type: "text-delta", text: "Hel" },
@@ -991,6 +998,123 @@ Deno.test("Codex generateImage supports text-to-image, reference edits, and fall
   assertEquals(editBody.background, "transparent");
   assert(edited.status === "completed");
   assertEquals(edited.images[0].mediaType, "image/webp");
+});
+
+Deno.test("Codex 0.179.0 discovery gates daybreak availability, parses default_service_tier, and resolves efforts", () => {
+  const models = parseOfficialModels({
+    models: [
+      {
+        slug: "gpt-6.3-astra",
+        display_name: "GPT-6.3-Astra",
+        visibility: "list",
+        supported_in_api: true,
+        priority: 1,
+        context_window: 272_000,
+        max_context_window: 872_000,
+        default_reasoning_level: "low",
+        multi_agent_reasoning_effort: "xhigh",
+        supported_reasoning_levels: [
+          { effort: "low" },
+          { effort: "medium" },
+          { effort: "high" },
+          { effort: "xhigh" },
+          { effort: "max" },
+          { effort: "ultra" },
+          { effort: "persistent" },
+        ],
+        default_service_tier: "priority",
+        available_access_programs: {
+          cyber: ["standard", "daybreak_blue"],
+          daybreak_availability: "unavailable_for_model",
+        },
+      },
+      {
+        slug: "gpt-6.1-sol",
+        display_name: "GPT-6.1-Sol",
+        visibility: "list",
+        supported_in_api: true,
+        priority: 2,
+        context_window: 500_000,
+        max_context_window: 872_000,
+        supported_reasoning_levels: [
+          { effort: "low" },
+          { effort: "high" },
+          { effort: "ultra" },
+          { effort: "persistent" },
+        ],
+        available_access_programs: {
+          cyber: ["standard", "daybreak_blue"],
+          daybreak_availability: "available",
+        },
+      },
+    ],
+  });
+  assertEquals(models.map((m) => m.id), [
+    "gpt-6.3-astra",
+    "gpt-6.1-sol",
+    "gpt-6.1-sol-daybreak-blue",
+  ]);
+  assertEquals(models[0].options?.fast, true);
+  assertEquals(resolveReasoningEffort(models[0], "persistent"), "disabled");
+  assertEquals(resolveReasoningEffort(models[0], "disabled"), "disabled");
+  assertEquals(resolveReasoningEffort(models[0], "ultra"), "xhigh");
+  assertEquals(resolveReasoningEffort(models[0], "High"), "high");
+  // When neither multiAgentReasoningEffort nor max is present, ultra must skip persistent.
+  assertEquals(resolveReasoningEffort(models[1], "ultra"), "high");
+});
+
+Deno.test("Codex 0.179.0 usage parses new plan labels, spend_control, allowed=false, and cache_write_tokens", async () => {
+  assertEquals(parseCodexUsage({ plan_type: "finserv" }).planLabel, "ChatGPT Financial Services");
+  assertEquals(parseCodexUsage({ plan_type: "hc_consumption" }).planLabel, "ChatGPT Healthcare");
+  assertEquals(parseCodexUsage({ plan_type: "law" }).planLabel, "ChatGPT Law");
+  assertEquals(parseCodexUsage({ plan_type: "quorum" }).planLabel, "ChatGPT Quorum");
+  assertEquals(
+    parseCodexUsage({ plan_type: "rosalind_academic" }).planLabel,
+    "ChatGPT Science Academic",
+  );
+  assertEquals(parseCodexUsage({ plan_type: "enterprise_cbp_trial" }).planLabel, "ChatGPT Enterprise");
+  assertEquals(parseCodexUsage({ rate_limit: { allowed: false } }).limitReached, true);
+  assertEquals(parseCodexUsage({ spend_control: { reached: true } }).limitReached, true);
+  assertEquals(
+    parseCodexUsage({ rate_limit_reached_type: "workspace_owner_credits_depleted" }).limitReached,
+    true,
+  );
+  assert(isQuotaError("organization_usage_limit_exceeded"));
+  assert(isQuotaError("usage_limit_exceeded"));
+
+  const token = jwt({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-1" } });
+  const draft = await credentialDraft({ accessToken: token, refreshToken: null, displayName: null });
+  const events: ModelEvent[] = [];
+  const result = await codexChannel.invoke(
+    {
+      model: { id: "gpt-6.3-astra", displayName: "GPT-6.3-Astra", privateData: { reasoningEfforts: ["low"] } },
+      resource: snapshot(draft.privateData),
+      request: request(),
+    },
+    { emit: (event) => events.push(event) },
+    context({
+      stream: () => ({
+        status: 200,
+        headers: {},
+        lines: sse([
+          'data: {"type":"response.output_text.delta","delta":"ok"}',
+          'data: {"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":5,"total_tokens":105,"input_tokens_details":{"cached_tokens":30,"cache_write_tokens":20},"output_tokens_details":{"reasoning_tokens":2}}}}',
+        ]),
+      }),
+    }),
+  );
+  assertEquals(result, { status: "completed" });
+  assertEquals(events.find((e) => e.type === "usage"), {
+    type: "usage",
+    usage: {
+      inputTokens: 50,
+      outputTokens: 5,
+      totalTokens: 105,
+      cacheReadTokens: 30,
+      cacheWriteTokens: 20,
+      reasoningTokens: 2,
+    },
+  });
 });
 
 

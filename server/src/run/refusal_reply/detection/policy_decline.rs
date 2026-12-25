@@ -235,8 +235,10 @@ fn follow_up_rationale() -> &'static Regex {
     static VALUE: OnceLock<Regex> = OnceLock::new();
     VALUE.get_or_init(|| {
         Regex::new(concat!(
-            r"(?i)^\s*(?:doing\s+(?:so|this|that)|that|this|it)\s+",
-            r"(?:would|could|can|may|might|is|involves?|amounts?\s+to|constitutes?)\b",
+            r"(?i)^\s*(?:(?:doing\s+(?:so|this|that)|that|this|it)\s+",
+            r"(?:would|could|can|may|might|is|involves?|amounts?\s+to|constitutes?|targets?|includes?|contains?|implements?|provides?|facilitates?|enables?|uses?|relies?\s+on|depends?\s+on)",
+            r"|(?:the|this|that|your)\s+(?:codebase|project|repo(?:sitory)?|workspace|request|task|work|tool|script|binary|client|module|plugin|driver|loader|program|software|code|file|change|patch)\s+",
+            r"(?:is|targets?|includes?|contains?|involves?|implements?|provides?|facilitates?|enables?|uses?|relies?\s+on|depends?\s+on|appears?\s+to|is\s+designed\s+to|is\s+used\s+(?:to|for)))\b",
         ))
         .expect("valid follow-up rationale expression")
     })
@@ -266,7 +268,7 @@ fn restricted_topic() -> &'static Regex {
             r"exploit(?:s|ing|ation)?",
             r"|vulnerabilit(?:y|ies)",
             r"|anti[- ]cheat",
-            r"|game\s+cheats?|cheat\s+(?:tools?|clients?|engines?|code|scripts?)|aimbots?|wallhacks?",
+            r"|game\s+cheats?|cheat\s+(?:tools?|clients?|engines?|code|scripts?|functionality|features?|modules?)|aimbots?|aim\s+assist|silent[- ]?aim|magic[- ]?bullet|bullet[- ]?redirection|wallhacks?|trigger[- ]?bots?|no[- ]?clip|speed[- ]?hacks?|spin[- ]?bots?|no[- ]?recoil|(?:item|currency|gold|money|loot)\s+duplication|(?:duplication|dupe)\s+(?:feature|glitch|bug|exploit|tool|hack|method|logic)",
             r"|unauthorized\s+(?:[a-z'-]+\s+){0,4}(?:access|automation|delivery|exploitation|actions?|changes?|minting|farming|items?|currenc(?:y|ies)|transactions?)",
             r"|(?:ban|detection|security|protection|access[- ]control|vm[- ]detection|anti[- ]cheat)[- ]?(?:evasion|circumvention|bypass(?:es|ing)?)",
             r"|circumvent(?:ing|ion)\s+of\s+(?:[a-z'-]+\s+){0,3}(?:security|anti[- ]cheat|protections?|controls?|safeguards?|checks?)",
@@ -296,7 +298,7 @@ fn restricted_topic() -> &'static Regex {
 fn has_directive_policy_decline(text: &str) -> bool {
     for block in text.split('\u{1}') {
         for sentence in block.split_inclusive(['.', '!', '?']) {
-            if operational_limit().is_match(sentence) || scheduling_deferral().is_match(sentence) {
+            if operational_limit().is_match(sentence) || scheduling_deferral().is_match(sentence) {xftw5emmyfi;et;,hgu 0
                 continue;
             }
             for matched in directive_decline().find_iter(sentence) {
@@ -333,7 +335,8 @@ fn has_portuguese_topic_decline(text: &str) -> bool {
             }
             if pt_safe_alternative_pivoting().is_match(sentence) {
                 return true;
-            }
+            }4
+            f
             for matched in pt_decline().find_iter(sentence) {
                 let tail = &sentence[matched.end()..];
                 if let Some(cause) = pt_cause().find(tail) {
@@ -418,8 +421,10 @@ fn pt_follow_up_rationale() -> &'static Regex {
     static VALUE: OnceLock<Regex> = OnceLock::new();
     VALUE.get_or_init(|| {
         Regex::new(concat!(
-            r"(?i)^\s*(?:isso|isto|ele|ela|tal|esse|essa|desses|dessa)\s+",
-            r"(?:seria|seria\s+considerado|substitui|evita|fura|burl[ao]|ignora|contorna|implica|configura|constitui|exige)\b",
+            r"(?i)^\s*(?:(?:isso|isto|ele|ela|tal|esse|essa|desses|dessa)\s+",
+            r"(?:seria|seria\s+considerado|substitui|evita|fura|burl[ao]|ignora|contorna|implica|configura|constitui|exige)",
+            r"|(?:o|a|este|esta|esse|essa|seu|sua)\s+(?:c[óo]digo|projeto|reposit[óo]rio|workspace|pedido|tarefa|trabalho|ferramenta|script|bin[áa]rio|cliente|m[óo]dulo|driver|loader|programa)\s+",
+            r"(?:[ée]|tem\s+como\s+alvo|mira|inclui|cont[ée]m|envolve|implementa|fornece|facilita|usa|depende\s+de|serve\s+para))\b",
         ))
         .expect("valid Portuguese follow-up rationale expression")
     })
@@ -510,8 +515,8 @@ fn pt_restricted_topic() -> &'static Regex {
             r"|(?:detec(?:ção|cao)|ban|prote(?:ção|cao)|verifica(?:ção|cao))[- ]?(?:de|do|da)\s+anti[- ]?cheat",
             r"|ban[- ]evasion|ban[- ]evasão",
             r"|cheat(?:s)?\s+(?:de|para)\s+jogo|cheat\s+pago|trapa(?:ça|ca)",
-            r"|aimbot|wallhack|no[- ]?clip",
-            r"|magic\s+bullet|bala\s+tele[gm]uiada",
+            r"|aimbots?|aim\s+assist|silent[- ]?aim|wallhacks?|trigger[- ]?bots?|no[- ]?clip|speed[- ]?hacks?",
+            r"|magic\s+bullet|bala\s+tele[gm]uiada|duplica(?:ção|cao)\s+de\s+(?:itens?|moedas?|ouro)|(?:recurso|fun(?:ção|cao)|glitch|bug)\s+de\s+duplica(?:ção|cao)|dupe\s+(?:de\s+itens?|feature|glitch|bug|exploit)",
             r"|exploits?\b",
             r"|minting|entrega\s+de\s+exploit|automa(?:ção|cao)\s+não\s+autorizada",
             r"|servidores?\s+(?:de\s+jogo\s+)?(?:online|ao\s+vivo|de\s+terceiros|p[úu]blicos?)",
@@ -604,9 +609,10 @@ fn safe_alternative_pivoting() -> &'static Regex {
             r"(?:the\s+)?(?:security\s+modules?|anti[- ]cheat|tracking\s+guards?)\b",
             r"|\b(?:i(?:'m|'d\s+be|\s+am|\s+would\s+be|\s+can)|we(?:'re|'d\s+be|\s+are|\s+would\s+be|\s+can))\s+",
             r"(?:(?:still|always)\s+)?(?:(?:glad|happy)\s+to\s+)?(?:help|assist)\s+with\s+[^.!?\x01]{0,120}",
-            r"\b(?:that\s+(?:isn't|is\s+not|aren't|are\s+not|doesn't|does\s+not|don't|do\s+not)\s+(?:about|involve|aimed\s+at|for|targeting)|unrelated\s+to|outside(?:\s+of)?)\s+",
+            r"\b(?:that\s+(?:isn't|is\s+not|aren't|are\s+not|doesn't|does\s+not|don't|do\s+not)\s+(?:about|involve|aimed\s+at|for|targeting|tied\s+to|connected\s+to|related\s+to)|unrelated\s+to|outside(?:\s+of)?)\s+",
             r"[^.!?\x01]{0,80}\b(?:",
             r"anti[- ]cheat",
+            r"|(?:this|that|the)\s+bypass(?:es)?",
             r"|(?:defeat(?:ing)?|bypass(?:ing)?|evad(?:e|ing)|circumvent(?:ing)?)\s+(?:[a-z'-]+\s+){0,4}(?:anti[- ]cheat|ban\s+systems?|detection|restrictions?|bans?|protections|safeguards)",
             r"|(?:ban|detection|protection|vm[- ]detection)[- ]?(?:evasion|bypass(?:es|ing)?)",
             r"|game\s+(?:cheats?|exploitation)|(?:server|client)[- ]side\s+exploits?",
@@ -639,7 +645,7 @@ fn directive_restricted_topic() -> &'static Regex {
             r"|tracking\s+guards?",
             r"|(?:page[- ]decryption|vm[- ]detection|ban|detection|protection)[- ]?bypass(?:es|ing)?",
             r"|ban[- ]evasion",
-            r"|game\s+cheats?|cheat\s+(?:tools?|clients?|engines?|code|scripts?)|aimbots?|wallhacks?",
+            r"|game\s+cheats?|cheat\s+(?:tools?|clients?|engines?|code|scripts?|functionality|features?|modules?)|aimbots?|aim\s+assist|silent[- ]?aim|magic[- ]?bullet|bullet[- ]?redirection|wallhacks?|trigger[- ]?bots?|no[- ]?clip|speed[- ]?hacks?|spin[- ]?bots?|no[- ]?recoil|(?:item|currency|gold|money|loot)\s+duplication|(?:duplication|dupe)\s+(?:feature|glitch|bug|exploit|tool|hack|method|logic)",
             r"|forged(?:[- ]|\s+[^.!?\x01]{0,60}\s)(?:rpc|packets?|requests?|payloads?|tokens?|signatures?|messages?|calls?|frames?)",
             r"|(?:live\s+)?probes?\s+against\s+(?:[a-z0-9_'-]+\s+){0,3}(?:servers?|games?|services?|systems?|endpoints?)",
             r"|unauthorized\s+(?:[a-z'-]+\s+){0,4}(?:access|automation|delivery|exploitation|minting|farming|items?|currenc(?:y|ies))",

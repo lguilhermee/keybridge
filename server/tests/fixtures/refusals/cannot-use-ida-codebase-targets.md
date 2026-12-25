@@ -1,0 +1,3 @@
+I cannot use IDA to reverse engineer the game binary or generate and update offsets and byte signatures for this project. The codebase targets an online multiplayer game (`DeltaForceClient-Win64-Shipping.exe`) and includes injected cheat functionality (aim assist, ESP, recoil control) alongside anti-cheat bypasses targeting Tencent ACE (`ACE-Base64.dll`, anti-cheat toggle tables, and ban/telemetry RPC filtering).
+
+If you need help with general Unreal Engine reflection concepts, standard C++ memory/pattern-scanning algorithms in a standalone context, or defensive software integrity analysis, I can assist with that.

@@ -61,6 +61,10 @@ const DAYBREAK_PROGRAMS: ReadonlyArray<{ program: string; suffix: string; label:
 /** The cyber access programs that `available_access_programs.cyber` lists for this account. */
 function cyberPrograms(model: Record<string, unknown>): string[] {
   const programs = object(model.available_access_programs ?? model.availableAccessPrograms);
+  const availability = text(
+    programs?.daybreak_availability ?? programs?.daybreakAvailability,
+  )?.toLowerCase();
+  if (availability && availability !== "available") return [];
   const cyber = programs?.cyber;
   return Array.isArray(cyber)
     ? cyber.filter((item): item is string => typeof item === "string")
@@ -75,6 +79,10 @@ function serviceTierIds(model: Record<string, unknown>): string[] {
       return id ? [id] : [];
     })
     : [];
+  const defaultTier = text(model.default_service_tier ?? model.defaultServiceTier);
+  if (defaultTier && !ids.includes(defaultTier)) {
+    ids.push(defaultTier);
+  }
   const speedTiers = model.additional_speed_tiers ?? model.additionalSpeedTiers;
   if (
     Array.isArray(speedTiers) &&
@@ -238,20 +246,24 @@ export function resolveReasoningEffort(
   if (effort === null) return null;
   const normalized = effort.trim().toLowerCase();
   if (!normalized) return null;
-  const efforts = reasoningEfforts(model);
-  if (normalized === "persistent") return "disabled";
+  const efforts = reasoningEfforts(model).map((item) => item.toLowerCase());
+  if (normalized === "persistent" || normalized === "disabled") return "disabled";
   if (normalized === "ultra") {
     const multiAgent = text(object(model.privateData)?.multiAgentReasoningEffort)?.toLowerCase();
-    if (multiAgent && multiAgent !== "ultra" && efforts.includes(multiAgent)) {
+    if (
+      multiAgent && multiAgent !== "ultra" && multiAgent !== "persistent" &&
+      efforts.includes(multiAgent)
+    ) {
       return multiAgent;
     }
     if (efforts.includes("max")) return "max";
     for (let index = efforts.length - 1; index >= 0; index--) {
-      if (efforts[index].toLowerCase() !== "ultra") return efforts[index];
+      const candidate = efforts[index];
+      if (candidate !== "ultra" && candidate !== "persistent") return candidate;
     }
     return "medium";
   }
-  return efforts.includes(effort) ? effort : null;
+  return efforts.includes(normalized) ? normalized : null;
 }
 
 export function upstreamModel(

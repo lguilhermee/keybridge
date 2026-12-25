@@ -12,6 +12,7 @@ import {
   type AccountData,
   accountData,
   chatGptAccountId,
+  CODEX_USER_AGENT,
   isTokenExpired,
   quotaExhaustedPatch,
   refreshAccessToken,
@@ -19,12 +20,18 @@ import {
 } from "./resources.ts";
 
 const RESPONSES_URL = "https://chatgpt.com/backend-api/codex/responses";
+const EXCLUDED_RESPONSE_FIELDS = "tools,usage.attribution";
+const EXCLUDED_STREAM_FIELDS = "delta.sequence_number,reasoning.added.encrypted_content";
 
 /** In-stream errors only carry text, classified by quota keywords. */
 export function isQuotaError(error: string): boolean {
   const message = error.toLowerCase();
   return message.includes("insufficient_quota") ||
     message.includes("usage_limit_reached") ||
+    message.includes("usage_limit_exceeded") ||
+    message.includes("organization_usage_limit_exceeded") ||
+    message.includes("credits_depleted") ||
+    message.includes("spend_control") ||
     message.includes("exceeded your current quota") ||
     message.includes("quota_exceeded") ||
     message.includes("5-hour") ||
@@ -39,6 +46,10 @@ function isQuotaHttpError(error: HttpError): boolean {
   const body = error.body.toLowerCase();
   return body.includes("insufficient_quota") ||
     body.includes("usage_limit_reached") ||
+    body.includes("usage_limit_exceeded") ||
+    body.includes("organization_usage_limit_exceeded") ||
+    body.includes("credits_depleted") ||
+    body.includes("spend_control") ||
     body.includes("exceeded your current quota") ||
     body.includes("quota_exceeded") ||
     body.includes("5-hour") ||
@@ -66,15 +77,20 @@ function headers(data: AccountData, cacheKey: string | null): Record<string, str
   const result: Record<string, string> = {
     authorization: `Bearer ${data.accessToken}`,
     originator: "codex_cli_rs",
+    "user-agent": CODEX_USER_AGENT,
+    "x-codex-exclude": EXCLUDED_RESPONSE_FIELDS,
+    "x-codex-exclude-stream-fields": EXCLUDED_STREAM_FIELDS,
   };
   const accountId = data.accountId ?? chatGptAccountId(data.accessToken);
   if (accountId) result["ChatGPT-Account-Id"] = accountId;
-  // Codex backend's cache-affinity contract: session-id / thread-id / prompt_cache_key
-  // share one source (see codex-rs client.rs); a missing header lands requests on random shards.
+  // Codex backend's cache-affinity contract: session-id / thread-id / x-codex-window-id /
+  // prompt_cache_key share one source (see codex-rs client.rs); a missing header lands requests on
+  // random shards.
   if (cacheKey !== null) {
     result["session-id"] = cacheKey;
     result["thread-id"] = cacheKey;
     result["x-client-request-id"] = cacheKey;
+    result["x-codex-window-id"] = `${cacheKey}:0`;
   }
   return result;
 }

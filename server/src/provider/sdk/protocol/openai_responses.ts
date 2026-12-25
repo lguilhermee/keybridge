@@ -214,15 +214,19 @@ function requiredIndex(value: Record<string, unknown>): number {
 function usageEvent(value: unknown): ModelEvent {
   const usage = record(value) ?? {};
   const promptTokens = count(usage.input_tokens);
-  const cachedTokens = count(record(usage.input_tokens_details)?.cached_tokens);
+  const inputDetails = record(usage.input_tokens_details);
+  const cachedTokens = count(inputDetails?.cached_tokens);
+  const cacheWriteTokens = count(inputDetails?.cache_write_tokens);
   return {
     type: "usage",
     usage: {
-      inputTokens: promptTokens === null ? null : Math.max(0, promptTokens - (cachedTokens ?? 0)),
+      inputTokens: promptTokens === null
+        ? null
+        : Math.max(0, promptTokens - (cachedTokens ?? 0) - (cacheWriteTokens ?? 0)),
       outputTokens: count(usage.output_tokens),
       totalTokens: count(usage.total_tokens),
       cacheReadTokens: cachedTokens,
-      cacheWriteTokens: null,
+      cacheWriteTokens,
       reasoningTokens: count(record(usage.output_tokens_details)?.reasoning_tokens),
     },
   };
