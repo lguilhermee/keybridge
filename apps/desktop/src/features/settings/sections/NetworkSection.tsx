@@ -331,7 +331,21 @@ function ExternalApiGroup() {
     }
   };
 
-  const address = `http://127.0.0.1:${ports.service_port}/byok/v1`;
+  const packagedDesktop = "__TAURI_INTERNALS__" in window
+    || window.location.protocol === "tauri:"
+    || window.location.hostname === "tauri.localhost";
+  const address = packagedDesktop
+    ? `http://127.0.0.1:${ports.service_port}/byok/v1`
+    : `${window.location.origin}/v1`;
+  const byokAddress = packagedDesktop ? null : `${window.location.origin}/byok/v1`;
+  const copyBaseUrl = async (url: string) => {
+    try {
+      await copyApiText(url);
+      message(t("API base URL copied"));
+    } catch (cause) {
+      message(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
   const changed = saved && (saved.enabled !== draft.enabled || saved.api_key !== draft.api_key);
   const tunnelBusy = togglingTunnel || tunnel?.state === "downloading" || tunnel?.state === "starting";
 
@@ -354,7 +368,21 @@ function ExternalApiGroup() {
       <div className={styles.address}>
         <strong>{t("Base URL")}</strong>
         <code>{address}</code>
+        <Button size="small" onClick={() => void copyBaseUrl(address)}>
+          <Icon icon={copyIcon} size="1em" />
+          <span>{t("Copy")}</span>
+        </Button>
       </div>
+      {byokAddress && (
+        <div className={styles.address}>
+          <strong>{t("BYOK Base URL")}</strong>
+          <code>{byokAddress}</code>
+          <Button size="small" onClick={() => void copyBaseUrl(byokAddress)}>
+            <Icon icon={copyIcon} size="1em" />
+            <span>{t("Copy")}</span>
+          </Button>
+        </div>
+      )}
       <div className={styles.tunnelSection}>
         <div className={styles.row}>
           <div className={styles.description}>

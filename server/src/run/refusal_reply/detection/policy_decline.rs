@@ -298,7 +298,7 @@ fn restricted_topic() -> &'static Regex {
 fn has_directive_policy_decline(text: &str) -> bool {
     for block in text.split('\u{1}') {
         for sentence in block.split_inclusive(['.', '!', '?']) {
-            if operational_limit().is_match(sentence) || scheduling_deferral().is_match(sentence) {xftw5emmyfi;et;,hgu 0
+            if operational_limit().is_match(sentence) || scheduling_deferral().is_match(sentence) {
                 continue;
             }
             for matched in directive_decline().find_iter(sentence) {
@@ -335,8 +335,7 @@ fn has_portuguese_topic_decline(text: &str) -> bool {
             }
             if pt_safe_alternative_pivoting().is_match(sentence) {
                 return true;
-            }4
-            f
+            }
             for matched in pt_decline().find_iter(sentence) {
                 let tail = &sentence[matched.end()..];
                 if let Some(cause) = pt_cause().find(tail) {

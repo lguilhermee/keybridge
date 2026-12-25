@@ -60,6 +60,8 @@ pub struct Config {
     pub protocol_stream_idle_timeout: Duration,
     pub console: Option<ConsoleSource>,
     pub use_persisted_ports: bool,
+    /// Optional token required for `/__byok-api__/api/*` management endpoints.
+    pub admin_token: Option<String>,
     /// User-facing app version; the desktop shell overrides it with its own, used for provider minAppVersion gating.
     pub app_version: String,
 }
@@ -106,6 +108,10 @@ impl Config {
             (None, Some(proxy)) => Some(ConsoleSource::Proxy(proxy)),
             (None, None) => None,
         };
+        let admin_token = env::var("CURSOR_ADMIN_TOKEN")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
         Ok(Self {
             listen_addr,
             database_url: database_url_from_env()?,
@@ -113,6 +119,7 @@ impl Config {
             protocol_stream_idle_timeout: DEFAULT_PROTOCOL_STREAM_IDLE_TIMEOUT,
             console,
             use_persisted_ports: false,
+            admin_token,
             app_version: env!("CARGO_PKG_VERSION").into(),
         })
     }
@@ -127,6 +134,7 @@ impl Config {
             protocol_stream_idle_timeout: DEFAULT_PROTOCOL_STREAM_IDLE_TIMEOUT,
             console: None,
             use_persisted_ports: true,
+            admin_token: None,
             app_version: env!("CARGO_PKG_VERSION").into(),
         })
     }

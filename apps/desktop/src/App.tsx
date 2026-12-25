@@ -15,6 +15,7 @@ import { DevinPage } from "./features/devin/DevinPage";
 import { OverviewPage } from "./features/overview/OverviewPage";
 import { ProvidersPage } from "./features/providers/ProvidersPage";
 import { SettingsPage } from "./features/settings/SettingsPage";
+import { AdminAuthGate } from "./shared/auth/AdminAuthGate";
 import { appStore, useAppStore } from "./shared/store/appStore";
 import { updateStore } from "./shared/store/updateStore";
 
@@ -24,25 +25,27 @@ const PROVIDER_AVAILABILITY_REFRESH_MS = 30_000;
 export function App() {
   return (
     <TooltipProvider>
-      <HashRouter>
-        <Routes>
-          <Route path="calls/:callId" element={<CallDetailsPage />} />
-          <Route element={<AppFrame />}>
-            <Route element={<AppLayout />}>
-              <Route index element={<OverviewPage />} />
-              <Route path="calls" element={<CallsPage />} />
-              <Route path="providers" element={<ProvidersPage />} />
-              <Route path="cursor" element={<CursorPage />} />
-              <Route path="codex" element={<CodexPage />} />
-              <Route path="claude-code" element={<ClaudeCodePage />} />
-              <Route path="antigravity" element={<AntigravityPage />} />
-              <Route path="devin" element={<DevinPage />} />
-              <Route path="settings/:section?" element={<SettingsPage />} />
+      <AdminAuthGate onAuthenticated={() => void appStore.refresh()}>
+        <HashRouter>
+          <Routes>
+            <Route path="calls/:callId" element={<CallDetailsPage />} />
+            <Route element={<AppFrame />}>
+              <Route element={<AppLayout />}>
+                <Route index element={<OverviewPage />} />
+                <Route path="calls" element={<CallsPage />} />
+                <Route path="providers" element={<ProvidersPage />} />
+                <Route path="cursor" element={<CursorPage />} />
+                <Route path="codex" element={<CodexPage />} />
+                <Route path="claude-code" element={<ClaudeCodePage />} />
+                <Route path="antigravity" element={<AntigravityPage />} />
+                <Route path="devin" element={<DevinPage />} />
+                <Route path="settings/:section?" element={<SettingsPage />} />
+              </Route>
+              <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Route>
-        </Routes>
-      </HashRouter>
+          </Routes>
+        </HashRouter>
+      </AdminAuthGate>
       <AppMessages />
     </TooltipProvider>
   );

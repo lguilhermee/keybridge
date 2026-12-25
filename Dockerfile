@@ -6,13 +6,24 @@ COPY apps/desktop/package.json apps/desktop/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY apps/desktop/index.html apps/desktop/tsconfig.json apps/desktop/tsconfig.node.json apps/desktop/vite.config.ts ./
 COPY apps/desktop/plugins/ plugins/
-COPY apps/desktop/public/ public/
 COPY apps/desktop/src/ src/
-RUN npm run build
+RUN npm run check
 
 FROM rust:1-bookworm AS server
+RUN apt-get update && \
+    apt-get install --yes --no-install-recommends \
+      build-essential \
+      clang \
+      cmake \
+      libclang-dev \
+      perl \
+      pkg-config && \
+    rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
+COPY crates/ crates/
+COPY support/benchmarks/semble/Cargo.toml support/benchmarks/semble/Cargo.toml
+COPY support/benchmarks/semble/src/ support/benchmarks/semble/src/
 COPY server/ server/
 COPY apps/desktop/src-tauri/Cargo.toml apps/desktop/src-tauri/Cargo.toml
 COPY apps/desktop/src-tauri/build.rs apps/desktop/src-tauri/build.rs
@@ -21,6 +32,7 @@ COPY apps/desktop/src-tauri/capabilities/ apps/desktop/src-tauri/capabilities/
 COPY apps/desktop/src-tauri/icons/ apps/desktop/src-tauri/icons/
 COPY apps/desktop/src-tauri/tauri.conf.json apps/desktop/src-tauri/tauri.conf.json
 COPY protocols/cursor/ protocols/cursor/
+COPY --from=web /src/apps/desktop/dist/ apps/desktop/dist/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
@@ -31,14 +43,15 @@ FROM debian:bookworm-slim
 RUN apt-get update && \
     apt-get install --yes --no-install-recommends ca-certificates curl && \
     rm -rf /var/lib/apt/lists/* && \
-    useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin cursor-byok && \
+    useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin cursor-byok && \
     mkdir -p /app/console /data && \
     chown cursor-byok:cursor-byok /data
 
 COPY --from=server /tmp/cursor-server /usr/local/bin/cursor-server
 COPY --from=web /src/apps/desktop/dist/ /app/console/
 
-ENV CURSOR_LISTEN_ADDR=0.0.0.0:3000 \
+ENV HOME=/data \
+    CURSOR_LISTEN_ADDR=0.0.0.0:3000 \
     CURSOR_DATABASE_URL=sqlite:///data/cursor-server.db \
     CURSOR_CONSOLE_DIR=/app/console \
     RUST_LOG=cursor_server=info

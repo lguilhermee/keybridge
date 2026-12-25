@@ -1,4 +1,5 @@
 import type { CommitPromptLocale, Locale } from "../i18n/runtime";
+import { adminAuthStore } from "./auth/adminAuth";
 
 export type ModelType = "openai" | "anthropic";
 
@@ -689,10 +690,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     response = await fetch(`${API_ROOT}${path}`, {
       ...init,
+      credentials: "same-origin",
       headers: init?.body ? { "content-type": "application/json", ...init.headers } : init?.headers,
     });
   } catch (cause) {
     throw new Error(t("Unable to connect to the local management service"), { cause });
+  }
+  if (response.status === 401) {
+    adminAuthStore.markUnauthenticated();
   }
   if (!response.ok) {
     const body = await response.text();
@@ -747,7 +752,9 @@ export const api = {
   deleteProviderResource: (providerId: string, resourceType: string, resourceId: string) => request<void>(`/providers/${encodeURIComponent(providerId)}/resources/${encodeURIComponent(resourceType)}/${encodeURIComponent(resourceId)}`, { method: "DELETE" }),
   syncChannelModels: (providerId: string, channelId: string) => request<{ models: number }>(`/providers/${encodeURIComponent(providerId)}/channels/${encodeURIComponent(channelId)}/models/sync`, { method: "POST" }),
   setChannelModelEnabled: (providerId: string, channelId: string, modelId: string, enabled: boolean) => request<void>(`/providers/${encodeURIComponent(providerId)}/channels/${encodeURIComponent(channelId)}/models/enabled`, { method: "PUT", body: JSON.stringify({ modelId, enabled }) }),
-  providerResourceExportUrl: (servicePort: number, providerId: string, resourceType: string) => `http://127.0.0.1:${servicePort}${API_ROOT}/providers/${encodeURIComponent(providerId)}/resources/${encodeURIComponent(resourceType)}/export`,
+  providerResourceExportUrl: (servicePort: number, providerId: string, resourceType: string) => packagedDesktop
+    ? `http://127.0.0.1:${servicePort}${API_ROOT}/providers/${encodeURIComponent(providerId)}/resources/${encodeURIComponent(resourceType)}/export`
+    : `${API_ROOT}/providers/${encodeURIComponent(providerId)}/resources/${encodeURIComponent(resourceType)}/export`,
   removeProviderConfiguration: (providerId: string) => request<void>(`/providers/${encodeURIComponent(providerId)}`, { method: "DELETE" }),
   providerRuntime: () => request<ProviderRuntimeStatus>("/providers/runtime"),
   initializeProviderRuntime: () => request<ProviderRuntimeStatus>("/providers/runtime", { method: "POST" }),

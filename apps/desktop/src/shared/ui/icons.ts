@@ -50,3 +50,4 @@ export const windowCloseIcon = icon('<path fill="currentColor" d="M13.46 12L19 1
 export const windowMaximizeIcon = icon('<path fill="currentColor" d="M4 4h16v16H4zm2 4v10h12V8z"/>');
 export const windowMinimizeIcon = icon('<path fill="currentColor" d="M20 14H4v-4h16"/>');
 export const windowRestoreIcon = icon('<path fill="currentColor" d="M4 8h4V4h12v12h-4v4H4zm12 0v6h2V6h-8v2zM6 12v6h8v-6z"/>');
+export const logoutIcon = icon('<path fill="currentColor" d="M16 17v-3H9v-4h7V7l5 5l-5 5M14 2a2 2 0 0 1 2 2v2h-2V4H5v16h9v-2h2v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9Z"/>'); // mdi:logout

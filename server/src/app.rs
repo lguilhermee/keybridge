@@ -74,12 +74,21 @@ impl App {
             config.protocol_request_timeout,
             config.protocol_stream_idle_timeout,
         );
-        let byok = api::byok::router(
-            store.clone(),
-            providers.clone(),
-            protocol.clone(),
-            Some(native_forwarder.clone()),
-        );
+        let byok = if config.console.is_some() {
+            api::byok::router_with_v1(
+                store.clone(),
+                providers.clone(),
+                protocol.clone(),
+                Some(native_forwarder.clone()),
+            )
+        } else {
+            api::byok::router(
+                store.clone(),
+                providers.clone(),
+                protocol.clone(),
+                Some(native_forwarder.clone()),
+            )
+        };
         let byok_tunnel_router = api::byok::tunnel_router(
             store.clone(),
             providers.clone(),
@@ -118,12 +127,23 @@ impl App {
             .merge(devin_api);
         router = match &config.console {
             Some(ConsoleSource::Directory(directory)) => {
-                router.merge(control::web_router(control.clone(), directory))
+                router.merge(control::web_router_with_auth(
+                    control.clone(),
+                    directory,
+                    config.admin_token.clone(),
+                ))
             }
             Some(ConsoleSource::Proxy(target)) => {
-                router.merge(control::proxy_web_router(control.clone(), target.clone()))
+                router.merge(control::proxy_web_router_with_auth(
+                    control.clone(),
+                    target.clone(),
+                    config.admin_token.clone(),
+                ))
             }
-            None => router.merge(control::api_router(control.clone())),
+            None => router.merge(control::api_router_with_auth(
+                control.clone(),
+                config.admin_token.clone(),
+            )),
         };
         Ok(Self {
             router,

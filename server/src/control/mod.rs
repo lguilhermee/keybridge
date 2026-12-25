@@ -1,4 +1,5 @@
 //! Exposes the local control API.
+mod auth;
 mod calls;
 mod combos;
 mod harness;
@@ -14,6 +15,8 @@ use axum::{
     body::{to_bytes, Body},
     extract::State,
     http::{header, header::CONTENT_TYPE, HeaderValue, Method, Request, Response, StatusCode},
+    middleware,
+    response::Redirect,
     routing::{any, get, post, put},
     Router,
 };
@@ -23,22 +26,43 @@ use tower_http::{
 };
 use url::{Host, Url};
 
+pub use auth::AdminAuth;
 pub use service::{
     CallDetail, CallPage, CallSummary, ControlService, DiscoveredModels, LegacyModelImportPreview,
     LegacyModelImportResult, ModelConnectivityResult, ModelDiscoveryInput, ObservabilitySettings,
 };
 
 pub fn web_router(service: ControlService, assets: impl AsRef<std::path::Path>) -> Router {
+    web_router_with_auth(service, assets, None)
+}
+
+pub fn web_router_with_auth(
+    service: ControlService,
+    assets: impl AsRef<std::path::Path>,
+    admin_token: Option<String>,
+) -> Router {
     Router::new()
+        .route("/", get(|| async { Redirect::temporary("/__byok-api__/") }))
         .nest_service(
             "/__byok-api__",
             ServeDir::new(assets).append_index_html_on_directories(true),
         )
-        .merge(api_router(service))
+        .merge(api_router_with_auth(service, admin_token))
 }
 
 pub fn proxy_web_router(service: ControlService, target: Url) -> Router {
-    frontend_proxy_router(target).merge(api_router(service))
+    proxy_web_router_with_auth(service, target, None)
+}
+
+pub fn proxy_web_router_with_auth(
+    service: ControlService,
+    target: Url,
+    admin_token: Option<String>,
+) -> Router {
+    Router::new()
+        .route("/", get(|| async { Redirect::temporary("/__byok-api__/") }))
+        .merge(frontend_proxy_router(target))
+        .merge(api_router_with_auth(service, admin_token))
 }
 
 fn frontend_proxy_router(target: Url) -> Router {
@@ -112,7 +136,12 @@ fn proxy_error(error: impl std::fmt::Display) -> Response<Body> {
 }
 
 pub fn api_router(service: ControlService) -> Router {
-    Router::new()
+    api_router_with_auth(service, None)
+}
+
+pub fn api_router_with_auth(service: ControlService, admin_token: Option<String>) -> Router {
+    let auth = AdminAuth::from_token(admin_token);
+    let protected = Router::new()
         .route(
             "/__byok-api__/api/models",
             get(models::list)
@@ -337,14 +366,18 @@ pub fn api_router(service: ControlService) -> Router {
             post(remote::open_agents_window),
         )
         .with_state(service)
-        .layer(desktop_cors())
+        .route_layer(middleware::from_fn_with_state(
+            auth.clone(),
+            auth::require_admin,
+        ));
+    auth::router(auth).merge(protected).layer(desktop_cors())
 }
 
 fn desktop_cors() -> CorsLayer {
     CorsLayer::new()
         .allow_origin(AllowOrigin::predicate(|origin, _| local_origin(origin)))
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
-        .allow_headers([CONTENT_TYPE, header::ACCEPT_LANGUAGE])
+        .allow_headers([CONTENT_TYPE, header::ACCEPT_LANGUAGE, header::AUTHORIZATION])
 }
 
 fn local_origin(origin: &HeaderValue) -> bool {

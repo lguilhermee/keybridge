@@ -49,13 +49,46 @@ pub fn router(
     protocol: Arc<dyn Protocol>,
     native: Option<NativeForwarder>,
 ) -> Router {
-    Router::new()
+    build_router(store, providers, protocol, native, false)
+}
+
+/// Mounts both `/byok/v1/*` and `/v1/*` for standalone web/VPS deployments.
+/// All endpoints still require `external_api.enabled` and a matching API key.
+pub fn router_with_v1(
+    store: Store,
+    providers: ProviderRegistry,
+    protocol: Arc<dyn Protocol>,
+    native: Option<NativeForwarder>,
+) -> Router {
+    build_router(store, providers, protocol, native, true)
+}
+
+fn build_router(
+    store: Store,
+    providers: ProviderRegistry,
+    protocol: Arc<dyn Protocol>,
+    native: Option<NativeForwarder>,
+    include_v1_aliases: bool,
+) -> Router {
+    let router = Router::new()
         .route("/byok/v1/models", get(list_models))
         .route("/byok/v1/chat/completions", post(chat))
         .route("/byok/v1/responses", post(responses))
         .route("/byok/v1/messages", post(messages))
         .route("/byok/v1/images/generations", post(images::generations))
-        .route("/byok/v1/images/edits", post(images::edits))
+        .route("/byok/v1/images/edits", post(images::edits));
+    let router = if include_v1_aliases {
+        router
+            .route("/v1/models", get(list_models))
+            .route("/v1/chat/completions", post(chat))
+            .route("/v1/responses", post(responses))
+            .route("/v1/messages", post(messages))
+            .route("/v1/images/generations", post(images::generations))
+            .route("/v1/images/edits", post(images::edits))
+    } else {
+        router
+    };
+    router
         // Million-token inputs can exceed Axum's default 2 MiB JSON limit.
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(ApiState {

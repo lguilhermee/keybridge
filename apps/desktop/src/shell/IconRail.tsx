@@ -6,7 +6,8 @@ import cursorIconUrl from "../shared/assets/icons/cursor.svg";
 import devinIconUrl from "../shared/assets/icons/devin.svg";
 import { Icon } from "../shared/ui/Icon";
 import { TooltipTrigger } from "../shared/ui/TooltipTrigger";
-import { activityIcon, claudeIcon, homeIcon, openAiIcon, providerIcon, searchIcon, settingsIcon } from "../shared/ui/icons";
+import { activityIcon, claudeIcon, homeIcon, logoutIcon, openAiIcon, providerIcon, searchIcon, settingsIcon } from "../shared/ui/icons";
+import { adminAuthStore, useAdminAuth } from "../shared/auth/adminAuth";
 import { useAppStore } from "../shared/store/appStore";
 import { useUpdateStore } from "../shared/store/updateStore";
 import styles from "./IconRail.module.scss";
@@ -21,6 +22,7 @@ type RailItem = {
 export function IconRail({ onOpenPalette }: { onOpenPalette: () => void }) {
   const { cursorHarness, codexHarness, claudeCodeHarness, antigravityHarness, devinHarness } = useAppStore();
   const { availableVersion } = useUpdateStore();
+  const auth = useAdminAuth();
   const cursorLocal = cursorHarness?.settings_applied ?? false;
   const codexConnected = codexHarness?.integration === "enabled";
   const claudeCodeConnected = claudeCodeHarness?.integration === "enabled";
@@ -83,6 +85,18 @@ export function IconRail({ onOpenPalette }: { onOpenPalette: () => void }) {
       </RailLink>)}
     </div>
     <div className={styles.bottom}>
+      {auth.required && auth.authenticated && (
+        <TooltipTrigger label={t("Sign out")} placement="right">
+          <button
+            type="button"
+            className={styles.item}
+            aria-label={t("Sign out")}
+            onClick={() => void adminAuthStore.logout()}
+          >
+            <Icon icon={logoutIcon} size="1.25em" />
+          </button>
+        </TooltipTrigger>
+      )}
       <RailLink item={{ path: "/settings", label: settingsLabel, icon: settingsIcon, badge: "update" }}>
         {availableVersion && <span className={styles.badge} data-alert aria-hidden="true" />}
       </RailLink>
